@@ -20,7 +20,7 @@ from roll_calendar import (
     move_roll,
     work_duration,
 )
-from roll_crunch import crunch_enabled, crunch_modifications
+from roll_crunch import crunch_enabled, crunch_modifications, load_crunch_work_hours
 
 UTC = dt.timezone.utc
 ROLLABLE_STATUSES = {"pending", "waiting"}
@@ -402,7 +402,6 @@ def prepare_schedule(tasks: list[dict[str, Any]], changed_uuids: set[str]) -> tu
     return schedule_tasks, retained_links
 
 
-
 def main() -> int:
     input_data = sys.stdin.read()
     command = task_command()
@@ -425,6 +424,7 @@ def main() -> int:
         for uuid, offset in offset_changes.items():
             by_uuid[uuid]["roll_offset"] = offset
         score_enabled = None
+        crunch_work_hours = None
         changed_due_dates = 0
         changed_slack_values = 0
         released_links = 0
@@ -533,12 +533,13 @@ def main() -> int:
             try:
                 if due_changed:
                     final_task = dict(task, due=format_task_date(calculated[uuid]))
-                    score_changes = crunch_modifications(final_task)
-                    if score_changes:
-                        if score_enabled is None:
-                            score_enabled = crunch_enabled(command)
-                        if score_enabled:
-                            modifications.extend(score_changes)
+                    if score_enabled is None:
+                        score_enabled = crunch_enabled(command)
+                    if score_enabled:
+                        if crunch_work_hours is None:
+                            crunch_work_hours = load_crunch_work_hours(command)
+                        modifications.extend(crunch_modifications(
+                            final_task, calendar=calendar, work_hours=crunch_work_hours))
                 apply_modifications(command, uuid, modifications)
                 changed_due_dates += int(due_changed)
                 changed_slack_values += int(slack_changed)

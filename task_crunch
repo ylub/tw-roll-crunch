@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Preview current Crunch levels; refresh only with explicit --apply."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+import subprocess
+import sys
+
+from roll_calendar import load_calendar
+from roll_crunch import (crunch_enabled, crunch_modifications, duration_hours,
+                         load_crunch_work_hours, parse_due, update_task, working_hours)
+
+
+def run(command, *arguments):
+    return subprocess.run(
+        [command, "rc.hooks=0", "rc.gc=off", "rc.context=", *arguments],
+        check=True, capture_output=True, text=True,
+    )
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="refresh saved Crunch fields on pending tasks")
+    args = parser.parse_args(arguments)
+    command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")
+    applied = 0
+    try:
+        settings = {"work_hours": load_crunch_work_hours(command), "calendar": load_calendar(command)}
+        if args.apply and not crunch_enabled(command):
+            raise ValueError("Configure both crunch and crunch_display as string UDAs before refreshing.")
+        tasks = json.loads(run(command, "rc.json.array=on", "status:pending", "export").stdout)
+        now = datetime.now(timezone.utc)
+        rows = []
+        for task in tasks:
+            scored = update_task(dict(task), now, **settings)
+            level = scored.get("crunch", "unscored")
+            remaining = duration_hours(task.get("remaining"))
+            due = parse_due(task.get("due"))
+            available = working_hours(now, due, **settings) if due else None
+            if remaining is None:
+                reason = "needs remaining estimate"
+            elif remaining <= 0:
+                reason = "no work left"
+            elif due is None:
+                reason = "needs due date"
+            elif due <= now:
+                reason = "overdue"
+            elif not available:
+                reason = "no working time left"
+            else:
+                reason = f"{remaining:g}h / {available:.2f}h = {remaining / available:.1%}"
+            deadline = due.astimezone().strftime("%Y-%m-%d %H:%M") if due else "—"
+            rows.append((level, task.get("due", ""), task.get("id", 0),
+                         f"{task.get('id', '—'):>4}  {task.get('crunch', 'unset'):>8}  {level:>8}  "
+                         f"{deadline:<16}  {reason:<30}  {task.get('description', '')}"))
+            if args.apply:
+                changes = crunch_modifications(task, now, **settings)
+                if changes:
+                    current = json.loads(run(command, "rc.json.array=on", task["uuid"], "export").stdout)
+                    if len(current) != 1 or any(current[0].get(field) != task.get(field)
+                            for field in ("remaining", "due", "status", "modified", "crunch", "crunch_display")):
+                        raise ValueError(f"Task {task['uuid']} changed during refresh; rerun the preview.")
+                    run(command, "rc.confirmation=off", task["uuid"], "modify", *changes)
+                    applied += 1
+        print(f"Crunch calculated {now.astimezone().isoformat(timespec='seconds')}")
+        print("  ID     SAVED     FRESH  DUE (LOCAL)       PRESSURE                        TASK")
+        ranks = {"CRITICAL": 0, "HIGH": 1, "MED": 2, "LOW": 3, "unscored": 4}
+        for row in sorted(rows, key=lambda row: (ranks[row[0]], row[1], row[2])):
+            print(row[3])
+        print(f"Refreshed {applied} tasks." if args.apply else "Preview only. Use --apply to refresh saved Crunch fields.")
+        return 0
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Crunch failed: {exc}", file=sys.stderr)
+        if args.apply:
+            print(f"{applied} tasks refreshed before failure; refresh may be partial.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

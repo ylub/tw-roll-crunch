@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import os
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timezone, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 CRUNCH_DISPLAY = {
     "LOW": "\uf251 LOW",
@@ -39,55 +41,101 @@ def parse_due(value: str | None) -> datetime | None:
         return None
 
 
-def crunch_level(task: dict[str, Any], now: datetime | None = None) -> str | None:
-    remaining = duration_hours(task.get("remaining"))
-    if remaining is None:
-        return None
-    try:
-        progress = float(task.get("progress", 0) or 0)
-    except (TypeError, ValueError):
-        progress = 0
-    progress = max(0, min(progress, 100))
-    if remaining <= 0:
-        return None
-    start_bonus = max(0, 1.5 * (1 - progress / 25))
+DEFAULT_WORK_HOURS = {
+    0: ("09:00", "15:30"), 1: ("09:00", "15:30"),
+    2: ("09:00", "15:30"), 3: ("09:00", "15:30"),
+    4: ("09:00", "12:30"),
+}
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
-    if remaining <= 0.25:
-        easy_bonus = 2.0
-    elif remaining <= 0.5:
-        easy_bonus = 1.5
-    elif remaining <= 1:
-        easy_bonus = 1.0
-    elif remaining <= 2:
-        easy_bonus = 0.5
+
+def load_crunch_work_hours(command: str) -> dict[int, tuple[str, str]]:
+    """Load optional local work windows independently of Roll's schedule."""
+    result = subprocess.run(
+        [command, "rc.hooks=0", "rc.context=", "rc.color=off", "show", "crunch.work."],
+        check=True, capture_output=True, text=True,
+    )
+    hours = dict(DEFAULT_WORK_HOURS)
+    for line in result.stdout.splitlines():
+        if not line.startswith("crunch.work."):
+            continue
+        parts = line.split()
+        if len(parts) != 2 or parts[0].removeprefix("crunch.work.") not in WEEKDAYS:
+            raise ValueError(f"Invalid Crunch work setting: {line}")
+        day = WEEKDAYS.index(parts[0].removeprefix("crunch.work."))
+        if parts[1] == "off":
+            hours.pop(day, None)
+            continue
+        match = re.fullmatch(r"(\d{2}:\d{2})-(\d{2}:\d{2})", parts[1])
+        if not match:
+            raise ValueError(f"Invalid Crunch work setting: {line}")
+        start, end = match.groups()
+        if time.fromisoformat(start) >= time.fromisoformat(end):
+            raise ValueError(f"Invalid Crunch work setting: {line}")
+        hours[day] = (start, end)
+    return hours
+
+
+def working_hours(
+    start: datetime, end: datetime, *,
+    work_hours: dict[int, tuple[str, str]] | None = None,
+    calendar: dict | None = None,
+) -> float:
+    """Intersect local daily windows in UTC, preserving DST boundaries."""
+    hours = DEFAULT_WORK_HOURS if work_hours is None else work_hours
+    calendar = calendar or {}
+    if os.environ.get("TZ"):
+        zone = ZoneInfo(os.environ["TZ"])
     else:
-        easy_bonus = 0
+        with open("/etc/localtime", "rb") as source:
+            zone = ZoneInfo.from_file(source)
+    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    day = start.astimezone(zone).date()
+    last = end.astimezone(zone).date()
+    seconds = 0.0
+    while day <= last and end > start:
+        window = hours.get(day.weekday())
+        fraction = calendar.get(day, 1)
+        if window and fraction > 0:
+            left, right = (time.fromisoformat(value) for value in window)
+            if fraction == .5:
+                right = min(right, time(12))
+            # Convert each date separately; a current fixed UTC offset loses DST.
+            opening = datetime.combine(day, left, zone).astimezone(timezone.utc)
+            closing = datetime.combine(day, right, zone).astimezone(timezone.utc)
+            seconds += max(0, (min(end, closing) - max(start, opening)).total_seconds())
+        day += timedelta(days=1)
+    return seconds / 3600
 
-    deadline_bonus = 0.0
+
+def crunch_level(
+    task: dict[str, Any], now: datetime | None = None, *,
+    work_hours: dict[int, tuple[str, str]] | None = None, calendar: dict | None = None,
+) -> str | None:
+    remaining = duration_hours(task.get("remaining"))
     due = parse_due(task.get("due"))
-    if due:
-        days_left = (due - (now or datetime.now(timezone.utc))).total_seconds() / 86400
-        if days_left <= 0:
-            deadline_bonus = 4.0
-        else:
-            hours_per_day = remaining / days_left
-            for threshold, bonus in ((8, 4), (4, 3), (2, 2), (1, 1), (0.5, 0.5)):
-                if hours_per_day >= threshold:
-                    deadline_bonus = bonus
-                    break
-
-    score = start_bonus + easy_bonus + deadline_bonus
-    if score >= 6:
+    if remaining is None or remaining <= 0 or due is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if due <= now:
         return "CRITICAL"
-    if score >= 4:
-        return "HIGH"
-    if score >= 2:
-        return "MED"
-    return "LOW" if score > 0 else None
+    available = working_hours(now, due, work_hours=work_hours, calendar=calendar)
+    if available <= 0:
+        return "CRITICAL"
+    # Compare integer microseconds to keep exact cutoffs such as 18min / 3h.
+    remaining_units = round(remaining * 3_600_000_000)
+    available_units = round(available * 3_600_000_000)
+    for percent, level in ((50, "CRITICAL"), (25, "HIGH"), (10, "MED")):
+        if remaining_units * 100 >= available_units * percent:
+            return level
+    return "LOW"
 
 
-def update_task(task: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    level = crunch_level(task, now)
+def update_task(
+    task: dict[str, Any], now: datetime | None = None, *,
+    work_hours: dict[int, tuple[str, str]] | None = None, calendar: dict | None = None,
+) -> dict[str, Any]:
+    level = crunch_level(task, now, work_hours=work_hours, calendar=calendar)
     if level:
         task["crunch"] = level
         task["crunch_display"] = CRUNCH_DISPLAY[level]
@@ -97,9 +145,12 @@ def update_task(task: dict[str, Any], now: datetime | None = None) -> dict[str, 
     return task
 
 
-def crunch_modifications(task: dict[str, Any]) -> list[str]:
+def crunch_modifications(
+    task: dict[str, Any], now: datetime | None = None, *,
+    work_hours: dict[int, tuple[str, str]] | None = None, calendar: dict | None = None,
+) -> list[str]:
     """Return changed score fields, including explicit clears."""
-    scored = update_task(dict(task))
+    scored = update_task(dict(task), now, work_hours=work_hours, calendar=calendar)
     return [
         f"{field}:{scored.get(field, '')}"
         for field in ("crunch", "crunch_display")

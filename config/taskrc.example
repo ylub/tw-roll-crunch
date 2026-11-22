@@ -22,6 +22,11 @@ uda.crunch.values=LOW,MED,HIGH,CRITICAL
 uda.crunch_display.type=string
 uda.crunch_display.label=Crunch
 
+# Crunch uses local working time, independently of Roll's calendar windows.
+# Defaults: Mon-Thu 09:00-15:30, Fri 09:00-12:30, Sat/Sun off.
+# crunch.work.mon=09:00-16:30
+# crunch.work.sun=off
+
 uda.roll.type=uuid
 uda.roll.label=Roll
 

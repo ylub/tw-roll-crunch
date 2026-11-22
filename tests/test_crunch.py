@@ -1,19 +1,103 @@
 import datetime as dt
+import io
+import json
 import unittest
 import subprocess
-from unittest.mock import patch
+import os
+import time
+import runpy
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from roll_crunch import crunch_enabled, crunch_modifications
+from roll_crunch import crunch_enabled, crunch_modifications, working_hours, load_crunch_work_hours
 
 from hooks import crunch
 
 
-NOW = dt.datetime(2026, 1, 10, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 10, 26, 14, tzinfo=dt.timezone.utc)
 
 
 class CrunchTests(unittest.TestCase):
+    def setUp(self):
+        zone = patch.dict(os.environ, TZ="America/Chicago")
+        zone.start()
+        time.tzset()
+        self.addCleanup(time.tzset)
+        self.addCleanup(zone.stop)
+
+    def test_exact_thresholds_and_neighbors(self):
+        now = dt.datetime(2026, 10, 26, 15, tzinfo=dt.timezone.utc)
+        # Monday 10:00 to 13:00 local supplies exactly three working hours.
+        for seconds, expected in ((1079, "LOW"), (1080, "MED"), (1081, "MED"),
+                                  (2699, "MED"), (2700, "HIGH"), (2701, "HIGH"),
+                                  (5399, "HIGH"), (5400, "CRITICAL"), (5401, "CRITICAL")):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(crunch.crunch_level(
+                    {"remaining": f"PT{seconds}S", "due": "20261026T180000Z"}, now), expected)
+
+    def test_work_windows_and_calendar(self):
+        def date(value):
+            return dt.datetime.fromisoformat(value).replace(tzinfo=dt.timezone.utc)
+        for start, end, expected in (
+            ("2026-10-26T13:00", "2026-10-26T15:00", 1),
+            ("2026-10-26T20:30", "2026-10-27T14:00", 0),
+            ("2026-10-30T17:00", "2026-11-02T16:00", 1.5),
+            ("2026-03-06T18:00", "2026-03-09T15:00", 1.5),
+            ("2026-10-26T14:00", "2026-10-30T23:00", 29.5),
+        ):
+            with self.subTest(start=start, end=end):
+                self.assertEqual(working_hours(date(start), date(end)), expected)
+        start, end = date("2026-10-26T14:00"), date("2026-10-26T23:00")
+        self.assertEqual(working_hours(start, end, calendar={start.date(): 0}), 0)
+        self.assertEqual(working_hours(start, end, calendar={start.date(): .5}), 3)
+        self.assertEqual(working_hours(start, end, work_hours={0: ("09:00", "16:30")}), 7.5)
+
+    def test_pressure_is_monotonic_and_progress_has_no_bonus(self):
+        due = "20261028T170000Z"
+        ranks = {"LOW": 0, "MED": 1, "HIGH": 2, "CRITICAL": 3}
+        values = [ranks[crunch.crunch_level({"remaining": f"PT{hours}H", "due": due}, NOW)]
+                  for hours in (.25, .5, 1, 2, 4, 8, 16, 32)]
+        self.assertEqual(values, sorted(values))
+        task = {"remaining": "PT2H", "due": due}
+        values = [ranks[crunch.crunch_level(task, NOW + dt.timedelta(hours=hours))]
+                  for hours in (0, 4, 8, 12, 24, 36, 48, 60)]
+        self.assertEqual(values, sorted(values))
+        self.assertEqual(crunch.crunch_level(dict(task, progress=0), NOW),
+                         crunch.crunch_level(dict(task, progress=100), NOW))
+
+    def test_refresh_rejects_concurrent_task_changes(self):
+        command = runpy.run_path(str(Path(__file__).resolve().parent.parent / "task_crunch"))
+        task = {"uuid": "A", "id": 1, "status": "pending", "description": "Concurrent",
+                "remaining": "PT1H", "due": "20200101T000000Z", "crunch": "LOW"}
+        replies = [Mock(stdout=json.dumps([task])),
+                   Mock(stdout=json.dumps([dict(task, due="20990101T000000Z")]))]
+        with patch.dict(command["main"].__globals__,
+                        load_crunch_work_hours=lambda _: None, load_calendar=lambda _: None,
+                        crunch_enabled=lambda _: True, run=Mock(side_effect=replies)), \
+             patch("sys.stdout", new_callable=io.StringIO), \
+             patch("sys.stderr", new_callable=io.StringIO) as error:
+            self.assertEqual(command["main"](["--apply"]), 1)
+            self.assertIn("changed during refresh", error.getvalue())
+            self.assertEqual(command["main"].__globals__["run"].call_count, 2)
+
+    def test_no_work_before_future_deadline_is_critical(self):
+        self.assertEqual(crunch.crunch_level(
+            {"remaining": "PT10M", "due": "20261026T130000Z"},
+            dt.datetime(2026, 10, 26, 12, tzinfo=dt.timezone.utc)), "CRITICAL")
+
+    def test_crunch_work_settings_validation(self):
+        for text, expected in (("", None), ("crunch.work.sun 10:00-12:00", ("10:00", "12:00")),
+                               ("crunch.work.sun off", None)):
+            with patch("roll_crunch.subprocess.run", return_value=subprocess.CompletedProcess([], 0, text, "")):
+                self.assertEqual(load_crunch_work_hours("task").get(6), expected)
+        for text in ("crunch.work.mon 15:30-09:00", "crunch.work.mon 25:00-26:00", "crunch.work.foo off"):
+            with self.subTest(text=text), patch("roll_crunch.subprocess.run",
+                    return_value=subprocess.CompletedProcess([], 0, text, "")):
+                with self.assertRaises(ValueError):
+                    load_crunch_work_hours("task")
+
     def test_automated_score_changes_include_decreases_and_clears(self):
-        task = {"remaining": "PT4H", "progress": 0, "crunch": "CRITICAL", "crunch_display": "old"}
+        task = {"remaining": "PT4H", "due": "20990101T000000Z", "progress": 0, "crunch": "CRITICAL", "crunch_display": "old"}
         self.assertEqual(crunch_modifications(task), ["crunch:LOW", "crunch_display:" + crunch.CRUNCH_DISPLAY["LOW"]])
         self.assertEqual(task["crunch"], "CRITICAL")
         self.assertEqual(crunch_modifications({"remaining": "PT0S", "crunch": "HIGH",
@@ -35,11 +119,32 @@ class CrunchTests(unittest.TestCase):
                 self.assertEqual(crunch_enabled("task"), expected)
                 self.assertIn("rc.hooks=0", run.call_args.args[0])
 
+    def test_roll_reminder_only_for_added_or_changed_predecessor(self):
+        for old, new, expected in (
+            (None, {"roll": "A"}, True),
+            ({}, {"roll": "A"}, True),
+            ({"roll": "A"}, {"roll": "B"}, True),
+            ({"roll": "A"}, {"roll": "A", "remaining": "PT1H"}, False),
+            ({"roll": "A"}, {}, False),
+            (None, {}, False),
+        ):
+            with self.subTest(old=old, new=new):
+                lines = ([old] if old is not None else []) + [new]
+                with patch("sys.stdin", io.StringIO("\n".join(map(json.dumps, lines)))), patch(
+                    "sys.stdout", new_callable=io.StringIO
+                ) as output:
+                    self.assertEqual(crunch.main(), 0)
+                result = output.getvalue().splitlines()
+                self.assertEqual(json.loads(result[0]), crunch.update_task(new))
+                self.assertEqual(len(result), 2 if expected else 1)
+                if expected:
+                    self.assertEqual(result[1], "Roll reminder: check whether following tasks need their roll: links updated.")
+
     def test_levels(self):
         cases = (
-            ({"remaining": "PT4H", "progress": 10}, "LOW"),
-            ({"remaining": "PT1H", "progress": 0}, "MED"),
-            ({"remaining": "PT16H", "progress": 50, "due": "20260111T000000Z"}, "HIGH"),
+            ({"remaining": "PT4H", "progress": 10, "due": "20261126T170000Z"}, "LOW"),
+            ({"remaining": "PT1H", "progress": 0, "due": "20261026T203000Z"}, "MED"),
+            ({"remaining": "PT5H45M", "progress": 50, "due": "20261028T170000Z"}, "HIGH"),
             ({"remaining": "PT1H", "progress": 0, "due": "20260109T000000Z"}, "CRITICAL"),
         )
         for task, expected in cases:
@@ -62,11 +167,11 @@ class CrunchTests(unittest.TestCase):
         self.assertIsNone(crunch.crunch_level({"remaining": "PT0S", "progress": 50}, NOW))
 
     def test_progress_does_not_reduce_remaining(self):
-        task = {"remaining": "PT8H", "progress": 100, "due": "20260111T000000Z"}
+        task = {"remaining": "PT8H", "progress": 100, "due": "20261028T203000Z"}
         self.assertEqual(crunch.crunch_level(task, NOW), "HIGH")
 
     def test_high_display_uses_clock_alert_glyph(self):
-        task = {"remaining": "PT16H", "progress": 50, "due": "20260111T000000Z"}
+        task = {"remaining": "PT5H45M", "progress": 50, "due": "20261028T170000Z"}
         self.assertEqual(crunch.update_task(task, NOW)["crunch_display"], "\U000f0955 HIGH")
 
 

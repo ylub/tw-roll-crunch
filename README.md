@@ -59,7 +59,7 @@ task chain
 | Build a flexible task chain | [Roll chain instructions](docs/setup-and-usage.md#roll) |
 | Meet a fixed deadline | `task rock FINISH_ID` previews the plan |
 | Inspect one chain | `task chain NUMBER` |
-| Check workload pressure | `task TASK_ID info` shows the Crunch field |
+| Check workload pressure | `task_crunch` previews fresh scores |
 | Repeat a task after completion | [Phoenix example](docs/setup-and-usage.md#repeat-with-phoenix) |
 
 Replace `TASK_ID`, `FINISH_ID`, and `NUMBER` with your task or chain number.

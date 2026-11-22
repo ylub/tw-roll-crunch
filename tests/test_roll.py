@@ -21,6 +21,9 @@ class RollTests(unittest.TestCase):
         calendar = patch.object(roll, "load_calendar", return_value=None)
         calendar.start()
         self.addCleanup(calendar.stop)
+        work_hours = patch.object(roll, "load_crunch_work_hours", return_value=None)
+        work_hours.start()
+        self.addCleanup(work_hours.stop)
 
     def test_roll_and_rock_help_list_fixed_date_values(self):
         command = runpy.run_path(str(Path(__file__).parent.parent / "task_roll_help"))
@@ -44,7 +47,6 @@ class RollTests(unittest.TestCase):
                 self.assertEqual(command["main"](arguments), 0)
                 for text in ("roll_at:10:00", "roll_offset:P1D", "roll_at:"):
                     self.assertIn(text, output.getvalue())
-
 
     def test_chain_fixed_milestones_and_slack(self):
         tasks = [
@@ -181,7 +183,7 @@ class RollTests(unittest.TestCase):
             tasks = [
                 {"uuid": "A", "status": "pending", "due": "20990101T120000Z"},
                 {"uuid": "B", "status": "pending", "roll": "A", "roll_offset": "P1D",
-                 "due": "20200101T120000Z", "remaining": "PT4H", "progress": 25,
+                 "due": "20200101T120000Z", "remaining": "PT0S", "progress": 25,
                  "crunch": "HIGH", "crunch_display": "old"},
             ]
             with self.subTest(configured=configured), patch(
@@ -945,14 +947,12 @@ class ChainEditTests(unittest.TestCase):
         self.assertEqual(code, 0, error)
         self.assertIn("roll_at:", write.call_args.args[0])
 
-
     def test_bulk_roll_at_rejects_invalid_clock_and_hour_offsets(self):
         for modifications in (["roll_at:25:00"], ["roll_at:9:00"],
                               ["roll_offset:24h", "roll_at:10:00"]):
             code, _, _, write = self.run_edit(modifications)
             self.assertEqual(code, 1)
             write.assert_not_called()
-
 
     def test_invalid_bulk_progress_and_phoenix_fields_never_write(self):
         for modification in (
@@ -973,6 +973,17 @@ class ChainEditTests(unittest.TestCase):
         self.assertIn("release completed predecessor links: A", output)
         self.assertIn("20260101T000000Z (retained)", output)
         self.assertIn("20260102T000000Z", output)
+
+    def test_ordinary_dates_apply_to_whole_path(self):
+        for arguments in (["wait:due-72h", "scheduled:due-96h"],
+                          ["wait:", "scheduled:"]):
+            with self.subTest(arguments=arguments):
+                code, output, error, write = self.run_edit(arguments)
+                self.assertEqual(code, 0, error)
+                self.assertEqual(write.call_args.args[0][4:8], ["A", "B", "C", "modify"])
+                for argument in arguments:
+                    self.assertIn(argument, write.call_args.args[0])
+                    self.assertIn(argument, output)
 
     def test_number_changes_do_not_retarget(self):
         import copy
@@ -1009,6 +1020,8 @@ class ChainEditTests(unittest.TestCase):
     def test_rejects_unsafe_fields_flags_and_invalid_values(self):
         for arguments in (["roll:X"], ["status:completed"], ["track_session:X"], ["due:tomorrow"],
                           ["rc.hooks=0"], ["--apply"], ["roll_offset:bad"], ["remaining:-1h"],
+                          ["recur:daily"], ["until:tomorrow"], ["depends:A"], ["start:now"],
+                          ["wait:tomorrow", "wait:"], ["scheduled:now", "scheduled:"], ["description:"],
                           ["roll_offset:P1D", "roll_manual:"], ["priority:H", "priority:L"], []):
             with self.subTest(arguments=arguments):
                 code, _, _, write = self.run_edit(arguments)
@@ -1058,7 +1071,6 @@ class ChainEditTests(unittest.TestCase):
                 destination = module.destination(prefix + arguments)
                 self.assertEqual(destination[1], str(path.parent / "task_wrapper.py"))
                 self.assertEqual(destination[2:], arguments)
-
 
 
 if __name__ == "__main__":

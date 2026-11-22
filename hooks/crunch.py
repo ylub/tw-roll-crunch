@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from roll_crunch import CRUNCH_DISPLAY, crunch_level, duration_hours, parse_due, update_task
+from roll_crunch import CRUNCH_DISPLAY, crunch_level, duration_hours, parse_due, update_task, load_crunch_work_hours
+from roll_calendar import load_calendar
 
 
 def main() -> int:
@@ -17,10 +19,22 @@ def main() -> int:
         return 0
     try:
         task = json.loads(lines[-1])
+        previous = json.loads(lines[0]) if len(lines) > 1 else {}
     except (json.JSONDecodeError, TypeError) as exc:
         print(f"Crunch error: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(update_task(task), ensure_ascii=False))
+    try:
+        settings = {}
+        if duration_hours(task.get("remaining")) and parse_due(task.get("due")):
+            command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")
+            settings = {"work_hours": load_crunch_work_hours(command), "calendar": load_calendar(command)}
+        print(json.dumps(update_task(task, **settings), ensure_ascii=False))
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(json.dumps(task, ensure_ascii=False))
+        print(f"Crunch error: {exc}", file=sys.stderr)
+        return 1
+    if task.get("roll") and task.get("roll") != previous.get("roll"):
+        print("Roll reminder: check whether following tasks need their roll: links updated.")
     return 0
 
 

@@ -91,9 +91,19 @@ install -m 0755 task_chains "$HOME/.local/bin/task_chains"
 Crunch only:
 
 ```sh
+install -m 0644 roll_calendar.py "${TASKDATA:-$HOME/.task}/roll_calendar.py"
 install -m 0644 roll_crunch.py "${TASKDATA:-$HOME/.task}/roll_crunch.py"
 install -m 0755 hooks/crunch.py "$HOOK_DIR/on-modify.crunch.py"
 ln -s on-modify.crunch.py "$HOOK_DIR/on-add.crunch.py"
+```
+
+For the preview/refresh command, also install the command and its helpers:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 0755 task_crunch "$HOME/.local/bin/task_crunch"
+install -m 0644 roll_calendar.py "$HOME/.local/bin/roll_calendar.py"
+install -m 0644 roll_crunch.py "$HOME/.local/bin/roll_crunch.py"
 ```
 
 Then add the supplied configuration to your Taskwarrior config as shown in the
@@ -104,7 +114,7 @@ select another file. The supported `include` syntax is documented in the
 ### Uninstall or upgrade
 
 To uninstall, remove the three installed hook paths, the two installed
-`roll_calendar.py` copies, the two installed `roll_crunch.py` copies,
+`roll_calendar.py` copies, the two installed `roll_crunch.py` copies, and `task_crunch`,
 `$HOME/.local/bin/task_roll_help`, `$HOME/.local/bin/roll_schedule.py`,
 `$HOME/.local/bin/task_rock`, `$HOME/.local/bin/task_chain`,
 `$HOME/.local/bin/task_chains`, and the `include` line you added to your
@@ -112,7 +122,8 @@ Taskwarrior config. Removing hooks does not delete task data.
 
 For an existing installation, `install.sh` refuses to overwrite its files.
 Back up the installed hooks, helpers, and commands outside the hooks directory.
-Upgrade the hooks and their `roll_calendar.py` / `roll_crunch.py` helpers together
+Upgrade the hooks and their `roll_calendar.py` / `roll_crunch.py` helpers, including
+the CLI scheduler copy `roll_schedule.py`, together
 using the manual commands above for the components you use. Review any personal
 Crunch customizations before replacing that hook. Leave your personal calendar
 file in place.
@@ -129,12 +140,17 @@ task add "Long research task" due:2026-10-15 remaining:2d progress:0
 task TASK_ID modify remaining:18h progress:25
 ```
 
-Crunch uses `remaining` directly for easy-task and deadline pressure. It does
-not reduce that estimate by `progress`; `progress` only affects the start
-bonus. Adding or modifying a task recalculates its Crunch level.
+Crunch divides `remaining` by local working hours until `due`. It ignores
+`progress` and has no starting or easy-task bonuses. Default windows are
+09:00–15:30 Monday–Thursday and 09:00–12:30 Friday, with weekends off.
+Calendar days off and half days apply without changing Roll's work windows.
+Adding or modifying a task recalculates its saved Crunch level.
 
 Run `task TASK_ID info` and look for the `Crunch` field: `LOW`, `MED`, `HIGH`,
-or `CRITICAL`. A task with no `remaining` estimate has no Crunch level.
+or `CRITICAL`. A task needs both a positive `remaining` estimate and `due`
+to have a Crunch level. Run `task_crunch` for a fresh read-only preview;
+`task_crunch --apply` refreshes saved scores without running lifecycle hooks.
+Use `min` for minute input, for example `remaining:30min`.
 
 Changing `remaining` does not move a standalone task's due date. In a Roll
 chain with project capacity, it can change linked tasks' due dates; see below.
@@ -299,13 +315,18 @@ Bulk edits use the same preview and confirmation in a terminal or `track -i`:
 task chain 2 modify remaining:2h progress:25 priority:H +focus
 task chain 2 modify roll_offset:1d
 task chain 2 modify phoenix:90m phoenix_wait:yes phoenix_count:2
+task chain 2 modify wait:due-72h scheduled:due-96h
 ```
 
 Supported fields: `roll_offset`, `roll_manual`, `roll_at`, `remaining`, `progress`,
-`project`, `priority`, `phoenix`, `phoenix_wait`, and `phoenix_count`, plus
-`+tag` and `-tag`. Progress accepts 0–100; Phoenix count accepts nonnegative
+`project`, `priority`, `phoenix`, `phoenix_wait`, `phoenix_count`, `wait`,
+and `scheduled`, plus `+tag` and `-tag`. Progress accepts 0–100; Phoenix count accepts nonnegative
 whole numbers. Empty values clear fields except `roll_offset`, which requires
-a positive duration. Phoenix duration must also be positive when set.
+a positive duration.
+Phoenix duration must also be positive when set. Taskwarrior evaluates wait and
+scheduled expressions separately for each task when applied. These dates do
+not automatically move with later due-date changes. Apply spacing changes
+first, then set due-relative wait or scheduled dates in a separate command.
 `phoenix_wait` accepts `yes`, `no`, or empty. Phoenix settings affect future
 copies after completion; they do not create copies during the bulk edit.
 Clearing `remaining` removes that estimate and its Crunch score.
@@ -319,7 +340,7 @@ For one task per available date at a set local time, use
 to counting working hours. See [Roll time settings](roll.md#roll_at) for rules.
 Noninteractive commands preview without writing. Chain numbers can change;
 the confirmed operation retains UUIDs and rejects changed scheduling inputs.
-Dates, dependencies, lifecycle fields, tracking fields, and computed scores
+Due dates, recurrence, dependencies, lifecycle fields, tracking fields, and computed scores
 are not accepted as bulk modifications. In `track -i`, `chain ...` shorthand
 also works; use `task chain NUMBER modify ...` when a program named `chain`
 exists on PATH.

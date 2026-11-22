@@ -93,6 +93,20 @@ class InstalledTests(unittest.TestCase):
                 process.wait()
             os.close(master)
 
+    def test_installed_roll_link_reminder(self):
+        self.install()
+        root = self.add("Root", "due:2099-01-01")
+        other = self.add("Other", "due:2099-01-02")
+        reminder = "Roll reminder: check whether following tasks need their roll: links updated."
+        added = self.run_command(TASK, "rc.verbose=on", "add", "Child", f"roll:{root['uuid']}", "roll_offset:P1D")
+        self.assertIn(reminder, added.stdout + added.stderr)
+        child = next(task for task in self.tasks() if task["description"] == "Child")
+        changed = self.run_command(TASK, "rc.verbose=on", child["uuid"], "modify", f"roll:{other['uuid']}")
+        self.assertIn(reminder, changed.stdout + changed.stderr)
+        self.assertEqual(next(task for task in self.tasks() if task["uuid"] == child["uuid"])["roll"], other["uuid"])
+        for fields in (("priority:H",), (f"roll:{other['uuid']}",), ("roll:",)):
+            result = self.run_command(TASK, "rc.verbose=on", child["uuid"], "modify", *fields)
+            self.assertNotIn(reminder, result.stdout + result.stderr)
 
     def test_installed_chain_edit_preview_and_confirm(self):
         self.install()
@@ -132,6 +146,31 @@ class InstalledTests(unittest.TestCase):
         rejected = self.run_command(TASK, "chain", "1", "modify", "--apply", check=False)
         self.assertIn("Unsupported or duplicate modification: --apply", rejected.stderr)
 
+    def test_installed_chain_wait_and_scheduled(self):
+        self.install()
+        root = self.add("Root", "due:2099-01-10")
+        self.add("Child", f"roll:{root['uuid']}", "roll_offset:P2D")
+        before = self.tasks()
+        arguments = (TASK, "chain", "1", "modify", "wait:due-72h",
+                     "scheduled:due-96h")
+        preview = self.run_command(*arguments)
+        self.assertIn("Preview only", preview.stdout)
+        self.assertIn("wait:due-72h", preview.stdout)
+        self.assertEqual(self.tasks(), before)
+        output = self.confirmed_command(*arguments)
+        self.assertIn("APPLIED: 2 tasks", output)
+        original = {task["uuid"]: task for task in before}
+        for task in self.tasks():
+            due = dt.datetime.strptime(task["due"], "%Y%m%dT%H%M%SZ")
+            for field, hours in (("wait", 72), ("scheduled", 96)):
+                expected = (due - dt.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
+                self.assertEqual(task[field], expected)
+            for field in ("due", "roll", "roll_offset", "roll_fixed", "track_session"):
+                self.assertEqual(task.get(field), original[task["uuid"]].get(field))
+        self.confirmed_command(TASK, "chain", "1", "modify", "wait:", "scheduled:")
+        for task in self.tasks():
+            self.assertNotIn("wait", task)
+            self.assertNotIn("scheduled", task)
 
     def test_installed_roll_at_bulk_preview_completion_and_clear(self):
         self.env["TZ"] = "America/Chicago"
@@ -173,7 +212,6 @@ class InstalledTests(unittest.TestCase):
         for field in ("roll", "roll_offset", "roll_at", "roll_manual"):
             self.assertNotIn(field, edited)
 
-
     def test_installed_roll_at_help_aliases(self):
         self.install()
         for arguments in (("roll", "help"), ("rock", "help"), ("chain", "--help"),
@@ -182,7 +220,6 @@ class InstalledTests(unittest.TestCase):
                 output = self.run_command(TASK, *arguments).stdout
                 for text in ("roll_at:10:00", "roll_offset:P1D", "roll_at:"):
                     self.assertIn(text, output)
-
 
     def test_track_shell_confirms_installed_chain_edit(self):
         self.install()
@@ -216,21 +253,35 @@ class InstalledTests(unittest.TestCase):
                 self.assertEqual(edited["phoenix_count"], 2)
                 output = self.confirmed_command(
                     os.sys.executable, "-B", "-c", script,
+                    shell_line=prefix + "chain 1 modify wait:due-72h scheduled:due-96h",
+                )
+                self.assertIn("APPLIED: 2 tasks", output)
+                edited = next(task for task in self.tasks() if task["uuid"] == child["uuid"])
+                due = dt.datetime.strptime(edited["due"], "%Y%m%dT%H%M%SZ")
+                for field, hours in (("wait", 72), ("scheduled", 96)):
+                    expected = (due - dt.timedelta(hours=hours)).strftime("%Y%m%dT%H%M%SZ")
+                    self.assertEqual(edited[field], expected)
+                output = self.confirmed_command(
+                    os.sys.executable, "-B", "-c", script,
                     shell_line=prefix + "chain 1 modify roll_manual: remaining: progress: project: priority: -bulk phoenix: phoenix_wait: phoenix_count:",
                 )
                 self.assertIn("APPLIED: 1 tasks", output)
+                output = self.confirmed_command(
+                    os.sys.executable, "-B", "-c", script,
+                    shell_line=prefix + "chain 1 modify wait: scheduled:",
+                )
+                self.assertIn("APPLIED: 2 tasks", output)
                 edited = next(task for task in self.tasks() if task["uuid"] == child["uuid"])
-                for field in ("roll_manual", "remaining", "progress", "project", "priority", "phoenix", "phoenix_wait", "phoenix_count"):
+                for field in ("roll_manual", "remaining", "progress", "project", "priority", "phoenix", "phoenix_wait", "phoenix_count", "wait", "scheduled"):
                     self.assertNotIn(field, edited)
                 self.assertNotIn("bulk", edited.get("tags", []))
-
 
     def test_installed_roll_refreshes_scores_and_aliases(self):
         self.install()
         parent = self.add("Parent", "due:2099-01-01")
         child = self.add("Child", "due:2099-01-02", "remaining:1h", "progress:0",
                          f"roll:{parent['uuid']}", "roll_offset:1d")
-        self.assertEqual(child["crunch"], "MED")
+        self.assertEqual(child["crunch"], "LOW")
         self.run_command(TASK, parent["uuid"], "modify", "due:2020-01-01")
         child = next(task for task in self.tasks() if task["uuid"] == child["uuid"])
         self.assertTrue(child["due"].startswith("20200102"))
@@ -238,7 +289,7 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(child["crunch_display"], "CRITICAL")
         self.run_command(TASK, parent["uuid"], "modify", "due:2099-01-01")
         child = next(task for task in self.tasks() if task["uuid"] == child["uuid"])
-        self.assertEqual(child["crunch"], "MED")
+        self.assertEqual(child["crunch"], "LOW")
         for arguments, expected in ((("roll", "help"), "Taskwarrior Roll"),
                                     (("chain",), "CHAIN —"),
                                     (("rock", "help"), "Taskwarrior Rock")):
@@ -248,11 +299,11 @@ class InstalledTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Refusing to replace existing hook", result.stderr)
 
-    def test_installed_chain_clears_old_scores(self):
+    def test_installed_chain_lowers_old_scores(self):
         self.install()
         selected = [self.add(name, "due:2020-01-01", "remaining:1h", "progress:25")
                     for name in ("First", "Second")]
-        self.assertTrue(all(task["crunch"] == "HIGH" for task in selected))
+        self.assertTrue(all(task["crunch"] == "CRITICAL" for task in selected))
         source = self.base / "chain.txt"
         source.write_text("\n".join(f"{task['uuid']}:{task['description']}" for task in selected))
         start = dt.date(2099, 1, 1)
@@ -266,8 +317,8 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(next(task for task in self.tasks() if task["uuid"] == selected[-1]["uuid"])["roll_fixed"],
                          "finish-line")
         for task in self.tasks():
-            self.assertNotIn("crunch", task)
-            self.assertNotIn("crunch_display", task)
+            self.assertEqual(task["crunch"], "LOW")
+            self.assertIn("LOW", task["crunch_display"])
             self.assertIn(task["description"], ("First", "Second"))
 
     def test_installed_roll_without_crunch_udas(self):
@@ -288,6 +339,7 @@ class InstalledTests(unittest.TestCase):
         hooks.mkdir(parents=True)
         self.bin.mkdir()
         shutil.copy2(ROOT / "roll_crunch.py", self.data / "roll_crunch.py")
+        shutil.copy2(ROOT / "roll_calendar.py", self.data / "roll_calendar.py")
         # Crunch only: no Roll hook or CLI imports available.
         shutil.copy2(ROOT / "hooks/crunch.py", hooks / "on-modify.crunch.py")
         (hooks / "on-add.crunch.py").symlink_to("on-modify.crunch.py")
@@ -307,6 +359,62 @@ class InstalledTests(unittest.TestCase):
         child = next(task for task in self.tasks() if task["uuid"] == child["uuid"])
         self.assertEqual(child["crunch"], "CRITICAL")
         self.run_command(TASK, "chain")
+
+    def test_crunch_preview_and_refresh_preserve_other_fields(self):
+        self.config += "\nuda.track_session.type=string\n"
+        self.write_config()
+        self.install()
+        task = self.add("Refresh me", "due:2020-01-01", "remaining:1h", "track_session:owned")
+        self.assertEqual(task["crunch"], "CRITICAL")
+        self.run_command(TASK, "rc.hooks=0", task["uuid"], "modify", "remaining:0h")
+        before = next(t for t in self.tasks() if t["uuid"] == task["uuid"])
+        marker = self.base / "exit-called"
+        hook = self.data / "hooks/on-exit-roll.py"
+        hook.write_text("#!/usr/bin/env python3\nfrom pathlib import Path\nPath(" + repr(str(marker)) + ").touch()\n")
+        preview = self.run_command(str(self.bin / "task_crunch"))
+        self.assertIn("Preview only", preview.stdout)
+        self.assertFalse(marker.exists())
+        self.assertIn("no work left", preview.stdout)
+        unchanged = next(t for t in self.tasks() if t["uuid"] == task["uuid"])
+        for field in ("crunch", "crunch_display", "modified", "remaining", "due", "track_session"):
+            self.assertEqual(before.get(field), unchanged.get(field))
+        result = self.run_command(str(self.bin / "task_crunch"), "--apply")
+        self.assertIn("Refreshed 1 tasks", result.stdout)
+        self.assertFalse(marker.exists())
+        after = next(t for t in self.tasks() if t["uuid"] == task["uuid"])
+        self.assertNotIn("crunch", after)
+        self.assertNotIn("crunch_display", after)
+        for field in before.keys() - {"crunch", "crunch_display", "modified", "urgency"}:
+            self.assertEqual(before.get(field), after.get(field))
+        result = self.run_command(str(self.bin / "task_crunch"), "--apply")
+        self.assertIn("Refreshed 0 tasks", result.stdout)
+
+    def test_crunch_hook_and_refresh_use_work_configuration(self):
+        self.config += "\n" + "\n".join(f"crunch.work.{day}=off" for day in
+                                              ("mon", "tue", "wed", "thu", "fri", "sat", "sun"))
+        self.write_config()
+        self.install()
+        task = self.add("No capacity", "due:2099-01-01", "remaining:1h")
+        self.assertEqual(task["crunch"], "CRITICAL")
+        self.run_command(TASK, "rc.hooks=0", task["uuid"], "modify", "crunch:LOW")
+        preview = self.run_command(str(self.bin / "task_crunch"))
+        self.assertIn("no working time left", preview.stdout)
+        self.run_command(str(self.bin / "task_crunch"), "--apply")
+        after = next(t for t in self.tasks() if t["uuid"] == task["uuid"])
+        self.assertEqual(after["crunch"], "CRITICAL")
+
+    def test_bad_crunch_config_rejects_without_changing_task(self):
+        self.install()
+        task = self.add("Keep me", "due:2020-01-01", "remaining:1h")
+        self.config += "\ncrunch.work.mon=25:00-26:00\n"
+        self.write_config()
+        result = self.run_command(TASK, task["uuid"], "modify", "remaining:2h", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        after = next(t for t in self.tasks() if t["uuid"] == task["uuid"])
+        self.assertEqual(after["remaining"], "PT1H")
+        self.assertEqual(after["crunch"], "CRITICAL")
+        preview = self.run_command(str(self.bin / "task_crunch"), "--apply", check=False)
+        self.assertNotEqual(preview.returncode, 0)
 
     def test_helper_collision_refuses_before_installing_hooks(self):
         for location in (self.data, self.bin):

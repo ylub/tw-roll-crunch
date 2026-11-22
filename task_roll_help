@@ -14,7 +14,7 @@ import subprocess
 import sys
 from typing import Any
 
-from roll_crunch import crunch_enabled, crunch_modifications
+from roll_crunch import crunch_enabled, crunch_modifications, load_crunch_work_hours
 
 from roll_calendar import (
     availability,
@@ -516,7 +516,8 @@ def render_chain_plan(
     return "\n".join(lines) + "\n"
 
 
-def modify_task(command: str, task: dict[str, Any], hooks: bool, score_enabled: bool = False) -> None:
+def modify_task(command: str, task: dict[str, Any], hooks: bool, score_enabled: bool = False,
+                calendar: dict | None = None, work_hours: dict | None = None) -> None:
     arguments = [command, "rc.context=", "rc.confirmation=off"]
     if not hooks:
         arguments.append("rc.hooks=0")
@@ -525,7 +526,7 @@ def modify_task(command: str, task: dict[str, Any], hooks: bool, score_enabled: 
         value = task.get(field)
         arguments.append(f"{field}:{value}" if value else f"{field}:")
     if not hooks and score_enabled:
-        arguments.extend(crunch_modifications(task))
+        arguments.extend(crunch_modifications(task, calendar=calendar, work_hours=work_hours))
     subprocess.run(arguments, check=True, capture_output=True, text=True)
 
 
@@ -554,8 +555,10 @@ def chain(arguments: list[str], hard_finish: bool = False) -> int:
         if not options["apply"]:
             return 0
         score_enabled = crunch_enabled(command)
+        work_hours = load_crunch_work_hours(command) if score_enabled else None
         for uuid in selected[1:]:
-            modify_task(command, candidate_by_uuid[uuid], hooks=False, score_enabled=score_enabled)
+            modify_task(command, candidate_by_uuid[uuid], hooks=False, score_enabled=score_enabled,
+                        calendar=calendar, work_hours=work_hours)
         modify_task(command, candidate_by_uuid[selected[0]], hooks=True)
         ending = "is finish-line" if hard_finish else "is flexible Roll"
         print(f"APPLIED: {len(selected)} tasks; {task_label(candidate_by_uuid[selected[-1]])} {ending} {options['finish']}.")
@@ -1221,7 +1224,7 @@ def chain_modifications(arguments: list[str]) -> list[str]:
         if not separator or field not in {
             "roll_offset", "roll_manual", "remaining", "project", "priority",
             "progress", "phoenix", "phoenix_wait", "phoenix_count",
-            "roll_at",
+            "roll_at", "wait", "scheduled",
         } or field in fields:
             raise ValueError(f"Unsupported or duplicate modification: {argument}")
         if field in {"roll_offset", "remaining", "phoenix"} and (value or field == "roll_offset"):
@@ -1383,7 +1386,7 @@ def browser(arguments: list[str]) -> int:
             return 1
     if arguments in (["help"], ["--help"]):
         print("task chain NUMBER modify FIELD:VALUE ... previews and confirms edits.")
-        print("Fields: roll_offset, roll_manual, roll_at, remaining, project, priority, progress, phoenix, phoenix_wait, phoenix_count; +tag / -tag.")
+        print("Fields: roll_offset, roll_manual, roll_at, remaining, project, priority, progress, phoenix, phoenix_wait, phoenix_count, wait, scheduled; +tag / -tag.")
         print("roll_offset:P1D roll_at:10:00 uses the next available date at 10:00 local; roll_at: clears this mode.")
         print("task chain lists active Roll paths. task chain NUMBER shows tasks, capacity, and calendar breaks over one day.")
         return 0

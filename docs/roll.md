@@ -304,7 +304,47 @@ shows root, task count, start, finish or leaf, deadline, capacity, and schedule
 status. Rock finish-lines show capacity; flexible paths show `—`. Branches
 appear as separate rows.
 
+With the add/modify Crunch hook installed, adding or changing a `roll:` value
+prints a reminder to check whether following tasks need their links updated.
+
 Run `task chain NUMBER` to show every task in one path. Use `task roll show`
 only when you need the individual flexible Roll links and offsets. `task chains
 view` remains the original compact summary, and `task roll view` remains an
 alias for `task roll show`.
+
+### Bulk-edit one chain
+
+```sh
+task chain
+task chain 3 modify roll_offset:P1D
+```
+
+The second command previews affected tasks, projected dates, and milestone slack,
+then asks for confirmation in the same invocation. An explicit offset adds
+`roll_manual:yes` so capacity spacing cannot replace it. Offset/manual edits skip
+an unlinked root; mixed edits in that command use the same linked-task selection.
+Checkpoints and finish-lines retain their due dates. Shared tasks and downstream
+branches can be affected; the preview identifies shared tasks and related dates.
+
+Other supported changes are `remaining:2h`, `project:example`, `priority:H`,
+`wait:due-72h`, `scheduled:due-96h`, `+tag`, and `-tag`.
+Wait and scheduled expressions are evaluated by Taskwarrior for each task when
+applied; they do not stay linked to later due-date changes. Use `wait:` or
+`scheduled:` to clear those dates. Apply spacing changes first, then set due-relative
+wait or scheduled dates in a separate command. Use `roll_manual:` to restore
+capacity-based spacing.
+Rewiring, due-date edits, tracking fields, lifecycle operations, and extra flags
+are rejected. Noninteractive input prints the preview without writing.
+
+Chain numbers describe the current list. Selection is resolved once to UUIDs;
+confirmation never looks up that number again. If connected tasks or configuration
+change during confirmation, the edit aborts and requires a fresh preview. A number
+remembered from an older listing can already refer to a different path: always
+check the preview. UUID checks do not lock out other Taskwarrior processes; avoid
+concurrent edits during application. A failed bulk write may be partial and is
+reported without automatic rollback or retry.
+
+Inside `track -i`, use the same `task chain 3 modify ...` command, or bare
+`chain 3 modify ...` when no installed program named `chain` takes precedence.
+No tracker lifecycle changes are performed. Installation/upgrade must update the
+CLI's `roll_schedule.py` copy with the Roll hook.
