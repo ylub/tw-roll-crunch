@@ -144,6 +144,9 @@ def update_task(
     if level:
         task["crunch"] = level
         task["crunch_display"] = CRUNCH_DISPLAY[level]
+    elif project_excluded(task, excluded_projects):
+        task.pop("crunch", None)
+        task["crunch_display"] = ""
     else:
         task.pop("crunch", None)
         task.pop("crunch_display", None)

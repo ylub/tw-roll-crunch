@@ -220,7 +220,7 @@ class RollTests(unittest.TestCase):
             command["modify_task"]("task", task, hooks=False, score_enabled=True,
                                    excluded_projects=("oraysa.quiz.pre",))
         self.assertIn("crunch:", run.call_args.args[0])
-        self.assertIn("crunch_display:", run.call_args.args[0])
+        self.assertIn("crunch_display:", run.call_args.args[0])
 
     def test_rock_checks_nested_branches_and_fixed_boundaries(self):
         command = runpy.run_path(str(Path(__file__).parent.parent / "task_roll_help"))

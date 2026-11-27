@@ -92,13 +92,24 @@ class CrunchTests(unittest.TestCase):
             self.assertEqual(project_excluded(task, excluded), expected)
             self.assertEqual(crunch.crunch_level(task, NOW, excluded_projects=excluded), None if expected else "CRITICAL")
             if expected:
-                self.assertEqual(crunch_modifications(task, NOW, excluded_projects=excluded), ["crunch:", "crunch_display:"])
+                self.assertEqual(crunch_modifications(task, NOW, excluded_projects=excluded), ["crunch:", "crunch_display:"])
                 text = "\n".join(workload_summary([task], NOW, excluded_projects=excluded))
                 self.assertIn("1 tasks omitted", text)
                 self.assertIn("Overdue carried forward: 0h", text)
                 self.assertIn("0 tasks missing estimates; 0 undated tasks", text)
         with patch("roll_crunch.subprocess.run", return_value=Mock(stdout="crunch.exclude.projects oraysa.quiz.pre, home,\n")):
             self.assertEqual(load_excluded_projects("task"), ("oraysa.quiz.pre", "home"))
+
+    def test_excluded_glyph_without_estimate_or_due(self):
+        task = {"project": "oraysa.quiz.pre", "crunch": "HIGH", "crunch_display": "old"}
+        with patch("sys.stdin", io.StringIO(json.dumps(task))), \
+             patch("sys.stdout", new_callable=io.StringIO) as output, \
+             patch.object(crunch, "load_excluded_projects", return_value=("oraysa.quiz.pre",)):
+            self.assertEqual(crunch.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertNotIn("crunch", result)
+        self.assertEqual(result["crunch_display"], "")
+        self.assertEqual(crunch_modifications(result, excluded_projects=("oraysa.quiz.pre",)), [])
 
     def test_cumulative_overload_keeps_early_shortfall_and_counts_once(self):
         tasks = [{"uuid": str(n), "status": "pending", "remaining": "PT2H",

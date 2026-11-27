@@ -50,8 +50,9 @@ its dotted subprojects: `oraysa.quiz.pre.extra` matches `oraysa.quiz.pre`, but
 `oraysa.quiz.prepare` does not. No wildcard syntax is needed. Omit or clear
 the setting to include all projects again.
 
-`task ready` or `task-crunch --apply` clears saved `crunch` and `crunch_display`
-on excluded pending and waiting tasks. Add/modify hooks and automatic Roll/chain
+`task ready` or `task-crunch --apply` clears the urgency-bearing `crunch` score
+and sets `crunch_display` to `` only on excluded pending and waiting tasks.
+This marker also appears without an estimate or deadline. Add/modify hooks and automatic Roll/chain
 scoring honor the same rule. Excluded work contributes neither estimated hours
 nor missing-input counts to the workload summary. Preview explains exclusions.
 Task deadlines, dependencies, and ordinary Taskwarrior due urgency remain active.

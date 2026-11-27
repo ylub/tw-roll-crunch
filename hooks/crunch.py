@@ -30,10 +30,11 @@ def main() -> int:
         elif not task.get("phoenix") and "" in tags:
             task["tags"] = [tag for tag in tags if tag != ""]
         settings = {}
-        if duration_hours(task.get("remaining")) and parse_due(task.get("due")):
-            command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")
-            settings = {"work_hours": load_crunch_work_hours(command), "calendar": load_calendar(command)}
+        command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")
+        if task.get("project"):
             settings["excluded_projects"] = load_excluded_projects(command)
+        if duration_hours(task.get("remaining")) and parse_due(task.get("due")):
+            settings.update(work_hours=load_crunch_work_hours(command), calendar=load_calendar(command))
         print(json.dumps(update_task(task, **settings), ensure_ascii=False))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(json.dumps(task, ensure_ascii=False))

@@ -442,6 +442,7 @@ class InstalledTests(unittest.TestCase):
         child = self.add("Excluded child", "project:oraysa.quiz.pre.child", "remaining:1h",
                          f"roll:{root['uuid']}", "roll_offset:P1D")
         self.assertNotIn("crunch", child)
+        self.assertEqual(child["crunch_display"], "")
         sibling = self.add("Included sibling", "project:oraysa.quiz.prepare", "remaining:1h", "due:2020-01-01")
         self.assertEqual(sibling["crunch"], "CRITICAL")
         self.run_command(TASK, "rc.hooks=0", child["uuid"], "modify", "crunch:CRITICAL", "crunch_display:CRITICAL")
@@ -451,11 +452,12 @@ class InstalledTests(unittest.TestCase):
         self.run_command(str(self.bin / "task_crunch"), "--apply", "--quiet")
         after = next(t for t in self.tasks() if t["uuid"] == child["uuid"])
         self.assertNotIn("crunch", after)
-        self.assertNotIn("crunch_display", after)
+        self.assertEqual(after["crunch_display"], "")
         self.run_command(TASK, root["uuid"], "modify", "due:2099-02-01")
         after = next(t for t in self.tasks() if t["uuid"] == child["uuid"])
         self.assertNotEqual(after["due"], child["due"])
         self.assertNotIn("crunch", after)
+        self.assertEqual(after["crunch_display"], "")
         self.run_command(TASK, child["uuid"], "modify", "roll:", "project:oraysa.quiz.prepare", "due:2020-01-01")
         self.assertEqual(next(t for t in self.tasks() if t["uuid"] == child["uuid"])["crunch"], "CRITICAL")
 
