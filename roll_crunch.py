@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import os
+import math
 import subprocess
 from datetime import datetime, timezone, time, timedelta
 from typing import Any
@@ -170,3 +171,92 @@ def crunch_enabled(command: str, *, overrides=()) -> bool:
     )
     return all(settings.get(f"uda.{field}.type") == "string"
                for field in ("crunch", "crunch_display"))
+
+
+def load_flexible_sunday_hours(command: str, *, overrides=()) -> float:
+    result = subprocess.run(
+        [command, *overrides, "rc.hooks=0", "rc.gc=off", "rc.context=", "rc.color=off",
+         "show", "crunch.flex.sun"],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    for line in result.stdout.splitlines():
+        if line.startswith("crunch.flex.sun "):
+            hours = float(line.split()[1])
+            if not math.isfinite(hours) or not 0 <= hours <= 24:
+                raise ValueError("crunch.flex.sun must be between 0 and 24 hours")
+            return hours
+    return 0.0
+
+
+def workload_summary(tasks, now, *, work_hours=None, calendar=None, flexible_sunday=0):
+    """Describe cumulative demand; spare aggregate hours do not prove feasibility."""
+    calendar = calendar or {}
+    hours = DEFAULT_WORK_HOURS if work_hours is None else work_hours
+    zone = ZoneInfo(os.environ["TZ"]) if os.environ.get("TZ") else None
+    if zone is None:
+        with open("/etc/localtime", "rb") as source:
+            zone = ZoneInfo.from_file(source)
+    horizon = now + timedelta(days=14)
+    estimates = []
+    seen = set()
+    missing = undated = overdue_count = 0
+    overdue_hours = 0.0
+    for task in tasks:
+        if task.get("status") not in {"pending", "waiting"} or task["uuid"] in seen:
+            continue
+        seen.add(task["uuid"])
+        remaining = duration_hours(task.get("remaining"))
+        due = parse_due(task.get("due"))
+        if remaining is None:
+            missing += 1
+        if due is None and remaining != 0:
+            undated += 1
+        if remaining is None or remaining <= 0 or due is None:
+            continue
+        if due <= now:
+            overdue_count += 1
+            overdue_hours += remaining
+        if due <= horizon:
+            estimates.append((due, remaining))
+
+    checkpoints = sorted({due for due, _ in estimates if due > now} | {horizon})
+    rows = []
+    for due in checkpoints:
+        demand = sum(remaining for deadline, remaining in estimates if deadline <= due)
+        fixed = working_hours(now, due, work_hours=hours, calendar=calendar)
+        flexible = 0.0
+        day = now.astimezone(zone).date()
+        while day <= due.astimezone(zone).date():
+            opening = datetime.combine(day, time(), zone).astimezone(timezone.utc)
+            closing = datetime.combine(day + timedelta(days=1), time(), zone).astimezone(timezone.utc)
+            fraction = calendar.get(day, 1)
+            if fraction == .5:
+                closing = datetime.combine(day, time(12), zone).astimezone(timezone.utc)
+            # A partial Sunday has no known time slot; never count its hours as fixed capacity.
+            if day.weekday() == 6 and 6 not in hours and max(now, opening) < min(due, closing):
+                flexible += flexible_sunday * fraction
+            day += timedelta(days=1)
+        rows.append((due, demand, fixed, flexible))
+
+    over = [row for row in rows if row[1] > row[2] + 0.000001]
+    selected = {horizon}
+    if over:
+        selected.add(over[0][0])
+        selected.add(max(over, key=lambda row: row[1] - row[2] - row[3])[0])
+    lines = [f"Workload: next 14 days through {horizon.astimezone(zone):%Y-%m-%d %H:%M} (all pending + waiting; context ignored)"]
+    lines.append(f"Overdue carried forward: {overdue_hours:g}h across {overdue_count} tasks.")
+    for due, demand, fixed, flexible in rows:
+        if due not in selected:
+            continue
+        shortfall = demand - fixed
+        if shortfall > flexible + 0.000001:
+            outcome = f"OVER by {shortfall - flexible:.2f}h even with flexible time"
+        elif shortfall > 0.000001:
+            outcome = f"needs {shortfall:.2f}h of flexible time (timing unconfirmed)"
+        else:
+            outcome = f"{max(0, -shortfall):.2f}h fixed margin; timing unverified"
+        lines.append(f"  By {due.astimezone(zone):%m-%d %H:%M}: {demand:.2f}h work / {fixed:.2f}h fixed + up to {flexible:.2f}h flexible: {outcome}")
+    lines.append(f"Incomplete picture: {missing} tasks missing estimates; {undated} undated tasks. Dependencies and start restrictions not scheduled.")
+    if flexible_sunday:
+        lines.append(f"Sunday allowance: up to {flexible_sunday:g}h per available Sunday; timing and unused hours unconfirmed. No addition when Sunday has a fixed window.")
+    return lines

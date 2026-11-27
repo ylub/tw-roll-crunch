@@ -152,8 +152,10 @@ or `CRITICAL`. A task needs both a positive `remaining` estimate and `due`
 to have a Crunch level. Run `task_crunch` for a fresh read-only preview;
 `task_crunch --apply` refreshes saved scores without running lifecycle hooks.
 `task-crunch` is an equivalent installed command. The updated `time` / `ttt`
-wrapper runs a quiet refresh automatically before `task ready`, then preserves
+wrapper refreshes scores and shows a cumulative workload summary before `task ready`, preserving
 the report's filters and context. Refresh failures stop the report.
+Set `crunch.flex.sun=2` for two tentative Sunday hours without a fixed window.
+The summary keeps flexible capacity separate; individual scores are unchanged.
 When upgrading from an older standalone `task-crunch`, back it up before
 creating the new link; the installer refuses to overwrite it.
 Use `min` for minute input, for example `remaining:30min`.

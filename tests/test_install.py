@@ -434,6 +434,34 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(legacy.read_text(), "preserve legacy command")
         self.assertFalse((self.data / "hooks/on-exit-roll.py").exists())
 
+    def test_workload_summary_includes_waiting_without_modifying_it(self):
+        self.config += "\ncrunch.flex.sun=2\n"
+        self.write_config()
+        self.install()
+        task = self.add("Future waiting", "due:2099-01-02", "wait:2099-01-01", "remaining:8h")
+        before = self.tasks()
+        result = self.run_command(str(self.bin / "task-crunch"), "--summary")
+        self.assertIn("Workload: next 14 days", result.stdout)
+        self.assertIn("Sunday allowance: up to 2h", result.stdout)
+        self.assertNotIn("SAVED", result.stdout)
+        self.assertEqual(self.tasks(), before)
+        applied = self.run_command(str(self.bin / "task-crunch"), "--apply", "--summary")
+        self.assertIn("Workload:", applied.stdout)
+        self.assertEqual(self.tasks(), [task])
+        self.add("Visible task", "project:home", "due:2099-01-02", "remaining:1h")
+        before_ready = self.tasks()
+        self.env["TASK_WRAPPER_REAL_TASK"] = TASK
+        for project in ("time", "ttt"):
+            wrapper = ROOT.parent / project / "task_wrapper.py"
+            if not wrapper.is_file():
+                continue
+            with self.subTest(wrapper=project):
+                ready = self.run_command(os.sys.executable, str(wrapper), "project:home", "ready")
+                self.assertEqual(ready.stdout.count("Workload: next 14 days"), 1)
+                self.assertIn("Sunday allowance: up to 2h", ready.stdout)
+                self.assertNotIn("Future waiting", ready.stdout)
+                self.assertEqual(self.tasks(), before_ready)
+
     def test_crunch_hook_and_refresh_use_work_configuration(self):
         self.config += "\n" + "\n".join(f"crunch.work.{day}=off" for day in
                                               ("mon", "tue", "wed", "thu", "fri", "sat", "sun"))

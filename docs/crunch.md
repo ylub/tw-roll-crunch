@@ -70,6 +70,7 @@ by the calculator.
 task_crunch            # fresh scores; no task writes
 task_crunch --apply   # refresh saved Crunch fields on pending tasks
 task-crunch           # equivalent installed command
+task-crunch --summary # cumulative demand versus capacity through upcoming deadlines
 ```
 
 Run the executable directly; wrapping it in a Taskwarrior `execute` alias can
@@ -94,9 +95,9 @@ those weights are unchanged by this calculation.
 
 The `time` / `ttt` Taskwarrior wrapper refreshes scores automatically before
 `task ready`, including filtered ready reports. It uses the same calculator
-through `task_crunch --apply --quiet`, then displays the ordinary ready report
+through `task_crunch --apply --summary`, then displays the ordinary ready report
 with your filters and context preserved. The refresh itself covers all pending
-tasks. Failure stops the report with an error; successful refreshes are silent.
+tasks. Failure stops the report with an error; successful refreshes show a compact workload summary.
 Other reports and abbreviated command names do not trigger a refresh.
 Each Taskwarrior subprocess has a 30-second timeout. A failure can leave a
 partial refresh; rerun after resolving the error.
@@ -104,3 +105,36 @@ partial refresh; rerun after resolving the error.
 `task-crunch` and `task_crunch` now use the same installed executable. Older
 standalone `task-crunch` scripts used a different formula and ran hooks during
 updates. Back up that script before replacing it with the new command link.
+
+## Combined workload
+
+The summary checks every distinct deadline in the next 14 days and the end of
+that period. At each checkpoint it sums estimated work due by then, including
+overdue work. It includes pending and waiting tasks once per UUID, regardless
+of report filters. It shows the earliest checkpoint needing more than fixed
+capacity, the largest shortfall after flexible capacity, and the 14-day total.
+Waiting tasks contribute demand but their saved scores are not refreshed.
+
+Demand above fixed plus flexible capacity is marked `OVER`. Demand that fits
+only with flexible hours is marked as needing flexible time, with timing
+unconfirmed. Spare fixed capacity is a margin, not a promise of feasibility:
+dependencies, start restrictions, interruptions, and estimate errors remain.
+Missing estimates and undated unfinished work are reported separately. These
+counts can overlap; unknown work is never treated as proof that everything fits.
+
+For unscheduled Sunday capacity, set:
+
+```ini
+crunch.flex.sun=2
+```
+
+This adds up to two tentative hours per Sunday overlapping a checkpoint's
+interval. It never creates a fixed work window or changes individual scores.
+Sunday deadlines and a Sunday already in progress retain unconfirmed timing
+and unused hours. Calendar closures remove the allowance; half days halve it
+and allow it only before noon. A fixed `crunch.work.sun` window replaces the
+flexible allowance, preventing double counting. Omit the setting for zero
+flexible hours. Values must be finite numbers from 0 through 24.
+
+`--summary` shows only this summary. Plain preview shows it above individual
+scores. `--apply --quiet` remains silent and refreshes pending scores only.

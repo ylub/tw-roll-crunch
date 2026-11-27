@@ -69,6 +69,8 @@ move linked due dates when you change or complete a predecessor.
 The installed `task-crunch` command also previews fresh scores. With the updated
 `time` / `ttt` Taskwarrior wrapper, `task ready` refreshes saved Crunch scores
 automatically before displaying your report. See [Crunch scoring](docs/crunch.md).
+It also shows cumulative work versus capacity through upcoming deadlines,
+including any configured flexible Sunday allowance.
 
 ## See it in action
 

@@ -26,6 +26,8 @@ uda.crunch_display.label=Crunch
 # Defaults: Mon-Thu 09:00-15:30, Fri 09:00-12:30, Sat/Sun off.
 # crunch.work.mon=09:00-16:30
 # crunch.work.sun=off
+# Optional flexible Sunday hours, separate from fixed windows and individual scores.
+# crunch.flex.sun=2
 
 uda.roll.type=uuid
 uda.roll.label=Roll

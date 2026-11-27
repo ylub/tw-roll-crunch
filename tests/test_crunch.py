@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from roll_crunch import crunch_enabled, crunch_modifications, working_hours, load_crunch_work_hours
+from roll_crunch import workload_summary, load_flexible_sunday_hours
 
 from hooks import crunch
 
@@ -73,12 +74,62 @@ class CrunchTests(unittest.TestCase):
                    Mock(stdout=json.dumps([dict(task, due="20990101T000000Z")]))]
         with patch.dict(command["main"].__globals__,
                         load_crunch_work_hours=lambda _: None, load_calendar=lambda _: None,
+                        load_flexible_sunday_hours=lambda _: 0,
                         crunch_enabled=lambda _: True, run=Mock(side_effect=replies)), \
              patch("sys.stdout", new_callable=io.StringIO), \
              patch("sys.stderr", new_callable=io.StringIO) as error:
             self.assertEqual(command["main"](["--apply"]), 1)
             self.assertIn("changed during refresh", error.getvalue())
             self.assertEqual(command["main"].__globals__["run"].call_count, 2)
+
+    def test_cumulative_overload_keeps_early_shortfall_and_counts_once(self):
+        tasks = [{"uuid": str(n), "status": "pending", "remaining": "PT2H",
+                  "due": "20261026T170000Z"} for n in range(2)]
+        text = "\n".join(workload_summary(tasks + [tasks[0]], NOW))
+        self.assertIn("By 10-26 12:00: 4.00h work / 3.00h fixed", text)
+        self.assertIn("OVER by 1.00h", text)
+        self.assertIn("fixed margin; timing unverified", text)
+
+    def test_overdue_waiting_and_incomplete_inputs(self):
+        tasks = [
+            {"uuid": "a", "status": "pending", "remaining": "PT2H", "due": "20261025T170000Z"},
+            {"uuid": "b", "status": "waiting", "remaining": "PT3H", "due": "20261026T170000Z"},
+            {"uuid": "c", "status": "pending", "due": "20261026T170000Z"},
+            {"uuid": "d", "status": "pending", "remaining": "PT1H"},
+            {"uuid": "e", "status": "completed", "remaining": "PT99H", "due": "20261026T170000Z"},
+        ]
+        text = "\n".join(workload_summary(tasks, NOW))
+        self.assertIn("Overdue carried forward: 2h across 1 tasks", text)
+        self.assertIn("5.00h work / 3.00h fixed", text)
+        self.assertIn("1 tasks missing estimates; 1 undated tasks", text)
+
+    def test_sunday_is_flexible_and_respects_calendar_and_fixed_windows(self):
+        now = dt.datetime(2026, 11, 1, 15, tzinfo=dt.timezone.utc)
+        tasks = [{"uuid": "a", "status": "pending", "remaining": "PT1H", "due": "20261101T170000Z"}]
+        sunday = now.date()
+        cases = (({}, {}, "0.00h fixed + up to 2.00h flexible: needs 1.00h"),
+                 ({sunday: 0}, {}, "0.00h fixed + up to 0.00h flexible: OVER by 1.00h"),
+                 ({sunday: .5}, {}, "0.00h fixed + up to 1.00h flexible: needs 1.00h"),
+                 ({}, {6: ("09:00", "12:00")}, "6.00h fixed + up to 0.00h flexible"))
+        for calendar, hours, expected in cases:
+            with self.subTest(calendar=calendar, hours=hours):
+                text = "\n".join(workload_summary(tasks, now, calendar=calendar,
+                                                work_hours=hours, flexible_sunday=2))
+                self.assertIn(expected, text)
+                self.assertIn("timing", text)
+        afternoon = now + dt.timedelta(hours=5)
+        tasks[0]["due"] = "20261101T220000Z"
+        text = "\n".join(workload_summary(tasks, afternoon, calendar={sunday: .5}, flexible_sunday=2))
+        self.assertIn("By 11-01 16:00: 1.00h work / 0.00h fixed + up to 0.00h flexible", text)
+
+    def test_flexible_sunday_validation(self):
+        for raw in ("nan", "inf", "-1", "25", "nonsense"):
+            with self.subTest(raw=raw), patch("roll_crunch.subprocess.run",
+                    return_value=Mock(stdout="crunch.flex.sun " + raw)):
+                with self.assertRaises(ValueError):
+                    load_flexible_sunday_hours("task")
+        with patch("roll_crunch.subprocess.run", return_value=Mock(stdout="crunch.flex.sun 2")):
+            self.assertEqual(load_flexible_sunday_hours("task"), 2)
 
     def test_refresh_timeout_is_visible_even_when_quiet(self):
         command = runpy.run_path(str(Path(__file__).resolve().parent.parent / "task_crunch"))

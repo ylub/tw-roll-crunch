@@ -10,7 +10,8 @@ import sys
 
 from roll_calendar import load_calendar
 from roll_crunch import (crunch_enabled, crunch_modifications, duration_hours,
-                         load_crunch_work_hours, parse_due, update_task, working_hours)
+                         load_crunch_work_hours, parse_due, update_task, working_hours,
+                         load_flexible_sunday_hours, workload_summary)
 
 
 def run(command, *arguments, overrides=()):
@@ -24,7 +25,9 @@ def run(command, *arguments, overrides=()):
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="refresh saved Crunch fields on pending tasks")
-    parser.add_argument("--quiet", action="store_true", help="with --apply, show errors only")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--quiet", action="store_true", help="with --apply, show errors only")
+    output.add_argument("--summary", action="store_true", help="show only cumulative workload for the next 14 days")
     parser.add_argument("--task-rc", action="append", default=[], help=argparse.SUPPRESS)
     args = parser.parse_args(arguments)
     if args.quiet and not args.apply:
@@ -38,11 +41,14 @@ def main(arguments=None):
         settings = {"work_hours": load_crunch_work_hours(command, **options), "calendar": load_calendar(command, **options)}
         if args.apply and not crunch_enabled(command, **options):
             raise ValueError("Configure both crunch and crunch_display as string UDAs before refreshing.")
-        tasks = json.loads(run(command, "rc.json.array=on", "status:pending", "export", **options).stdout)
+        flexible = load_flexible_sunday_hours(command, **options) if not args.quiet else 0
+        scope = ("status:pending",) if args.quiet else ("(", "status:pending", "or", "status:waiting", ")")
+        tasks = json.loads(run(command, "rc.json.array=on", *scope, "export", **options).stdout)
         now = datetime.now(timezone.utc)
+        summary = workload_summary(tasks, now, flexible_sunday=flexible, **settings) if not args.quiet else []
         rows = []
         for task in tasks:
-            if args.apply:
+            if args.apply and task.get("status", "pending") == "pending":
                 changes = crunch_modifications(task, now, **settings)
                 if changes:
                     current = json.loads(run(command, "rc.json.array=on", task["uuid"], "export", **options).stdout)
@@ -51,7 +57,7 @@ def main(arguments=None):
                         raise ValueError(f"Task {task['uuid']} changed during refresh; rerun the preview.")
                     run(command, "rc.confirmation=off", task["uuid"], "modify", *changes, **options)
                     applied += 1
-            if args.quiet:
+            if args.quiet or args.summary:
                 continue
             scored = update_task(dict(task), now, **settings)
             level = scored.get("crunch", "unscored")
@@ -76,6 +82,9 @@ def main(arguments=None):
                          f"{task.get('id', '—'):>4}  {task.get('crunch', 'unset'):>8}  {level:>8}  "
                          f"{deadline:<16}  {estimate:>9}  {reason:<30}  {task.get('description', '')}"))
         if args.quiet:
+            return 0
+        print("\n".join(summary))
+        if args.summary:
             return 0
         print(f"Crunch calculated {now.astimezone().isoformat(timespec='seconds')} — all pending tasks; context ignored")
         print("  ID     SAVED     FRESH  DUE (LOCAL)       REMAINING  PRESSURE                        TASK")
