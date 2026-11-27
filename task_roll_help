@@ -14,7 +14,7 @@ import subprocess
 import sys
 from typing import Any
 
-from roll_crunch import crunch_enabled, crunch_modifications, load_crunch_work_hours
+from roll_crunch import crunch_enabled, crunch_modifications, load_crunch_work_hours, load_excluded_projects
 
 from roll_calendar import (
     availability,
@@ -517,7 +517,7 @@ def render_chain_plan(
 
 
 def modify_task(command: str, task: dict[str, Any], hooks: bool, score_enabled: bool = False,
-                calendar: dict | None = None, work_hours: dict | None = None) -> None:
+                calendar: dict | None = None, work_hours: dict | None = None, excluded_projects=()) -> None:
     arguments = [command, "rc.context=", "rc.confirmation=off"]
     if not hooks:
         arguments.append("rc.hooks=0")
@@ -526,7 +526,8 @@ def modify_task(command: str, task: dict[str, Any], hooks: bool, score_enabled: 
         value = task.get(field)
         arguments.append(f"{field}:{value}" if value else f"{field}:")
     if not hooks and score_enabled:
-        arguments.extend(crunch_modifications(task, calendar=calendar, work_hours=work_hours))
+        arguments.extend(crunch_modifications(task, calendar=calendar, work_hours=work_hours,
+                                             excluded_projects=excluded_projects))
     subprocess.run(arguments, check=True, capture_output=True, text=True)
 
 
@@ -556,9 +557,10 @@ def chain(arguments: list[str], hard_finish: bool = False) -> int:
             return 0
         score_enabled = crunch_enabled(command)
         work_hours = load_crunch_work_hours(command) if score_enabled else None
+        excluded_projects = load_excluded_projects(command) if score_enabled else ()
         for uuid in selected[1:]:
             modify_task(command, candidate_by_uuid[uuid], hooks=False, score_enabled=score_enabled,
-                        calendar=calendar, work_hours=work_hours)
+                        calendar=calendar, work_hours=work_hours, excluded_projects=excluded_projects)
         modify_task(command, candidate_by_uuid[selected[0]], hooks=True)
         ending = "is finish-line" if hard_finish else "is flexible Roll"
         print(f"APPLIED: {len(selected)} tasks; {task_label(candidate_by_uuid[selected[-1]])} {ending} {options['finish']}.")

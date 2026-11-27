@@ -39,6 +39,23 @@ missing inputs. There are no starting, progress, or easy-task bonuses.
 
 ## Working hours
 
+Exclude projects from both individual Crunch scores and cumulative workload:
+
+```ini
+crunch.exclude.projects=oraysa.quiz.pre,personal
+```
+
+Use a comma-separated list of exact project names. Each entry also excludes
+its dotted subprojects: `oraysa.quiz.pre.extra` matches `oraysa.quiz.pre`, but
+`oraysa.quiz.prepare` does not. No wildcard syntax is needed. Omit or clear
+the setting to include all projects again.
+
+`task ready` or `task-crunch --apply` clears saved `crunch` and `crunch_display`
+on excluded pending and waiting tasks. Add/modify hooks and automatic Roll/chain
+scoring honor the same rule. Excluded work contributes neither estimated hours
+nor missing-input counts to the workload summary. Preview explains exclusions.
+Task deadlines, dependencies, and ordinary Taskwarrior due urgency remain active.
+
 Default windows use the computer's local time zone, including daylight saving:
 
 - Monday through Thursday: 09:00–15:30.

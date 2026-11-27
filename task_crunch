@@ -11,7 +11,7 @@ import sys
 from roll_calendar import load_calendar
 from roll_crunch import (crunch_enabled, crunch_modifications, duration_hours,
                          load_crunch_work_hours, parse_due, update_task, working_hours,
-                         load_flexible_sunday_hours, workload_summary)
+                         load_flexible_sunday_hours, workload_summary, load_excluded_projects, project_excluded)
 
 
 def run(command, *arguments, overrides=()):
@@ -39,32 +39,35 @@ def main(arguments=None):
     options = {"overrides": args.task_rc} if args.task_rc else {}
     try:
         settings = {"work_hours": load_crunch_work_hours(command, **options), "calendar": load_calendar(command, **options)}
+        excluded_projects = load_excluded_projects(command, **options)
         if args.apply and not crunch_enabled(command, **options):
             raise ValueError("Configure both crunch and crunch_display as string UDAs before refreshing.")
         flexible = load_flexible_sunday_hours(command, **options) if not args.quiet else 0
-        scope = ("status:pending",) if args.quiet else ("(", "status:pending", "or", "status:waiting", ")")
+        scope = ("status:pending",) if args.quiet and not excluded_projects else ("(", "status:pending", "or", "status:waiting", ")")
         tasks = json.loads(run(command, "rc.json.array=on", *scope, "export", **options).stdout)
         now = datetime.now(timezone.utc)
-        summary = workload_summary(tasks, now, flexible_sunday=flexible, **settings) if not args.quiet else []
+        summary = workload_summary(tasks, now, flexible_sunday=flexible, excluded_projects=excluded_projects, **settings) if not args.quiet else []
         rows = []
         for task in tasks:
-            if args.apply and task.get("status", "pending") == "pending":
-                changes = crunch_modifications(task, now, **settings)
+            if args.apply and (task.get("status", "pending") == "pending" or project_excluded(task, excluded_projects)):
+                changes = crunch_modifications(task, now, excluded_projects=excluded_projects, **settings)
                 if changes:
                     current = json.loads(run(command, "rc.json.array=on", task["uuid"], "export", **options).stdout)
                     if len(current) != 1 or any(current[0].get(field) != task.get(field)
-                            for field in ("remaining", "due", "status", "modified", "crunch", "crunch_display")):
+                            for field in ("remaining", "due", "project", "status", "modified", "crunch", "crunch_display")):
                         raise ValueError(f"Task {task['uuid']} changed during refresh; rerun the preview.")
                     run(command, "rc.confirmation=off", task["uuid"], "modify", *changes, **options)
                     applied += 1
             if args.quiet or args.summary:
                 continue
-            scored = update_task(dict(task), now, **settings)
+            scored = update_task(dict(task), now, excluded_projects=excluded_projects, **settings)
             level = scored.get("crunch", "unscored")
             remaining = duration_hours(task.get("remaining"))
             due = parse_due(task.get("due"))
             available = working_hours(now, due, **settings) if due else None
-            if remaining is None:
+            if project_excluded(task, excluded_projects):
+                reason = "excluded project"
+            elif remaining is None:
                 reason = "needs remaining estimate"
             elif remaining <= 0:
                 reason = "no work left"

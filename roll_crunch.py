@@ -112,7 +112,10 @@ def working_hours(
 def crunch_level(
     task: dict[str, Any], now: datetime | None = None, *,
     work_hours: dict[int, tuple[str, str]] | None = None, calendar: dict | None = None,
+    excluded_projects=(),
 ) -> str | None:
+    if project_excluded(task, excluded_projects):
+        return None
     remaining = duration_hours(task.get("remaining"))
     due = parse_due(task.get("due"))
     if remaining is None or remaining <= 0 or due is None:
@@ -135,8 +138,9 @@ def crunch_level(
 def update_task(
     task: dict[str, Any], now: datetime | None = None, *,
     work_hours: dict[int, tuple[str, str]] | None = None, calendar: dict | None = None,
+    excluded_projects=(),
 ) -> dict[str, Any]:
-    level = crunch_level(task, now, work_hours=work_hours, calendar=calendar)
+    level = crunch_level(task, now, work_hours=work_hours, calendar=calendar, excluded_projects=excluded_projects)
     if level:
         task["crunch"] = level
         task["crunch_display"] = CRUNCH_DISPLAY[level]
@@ -149,9 +153,10 @@ def update_task(
 def crunch_modifications(
     task: dict[str, Any], now: datetime | None = None, *,
     work_hours: dict[int, tuple[str, str]] | None = None, calendar: dict | None = None,
+    excluded_projects=(),
 ) -> list[str]:
     """Return changed score fields, including explicit clears."""
-    scored = update_task(dict(task), now, work_hours=work_hours, calendar=calendar)
+    scored = update_task(dict(task), now, work_hours=work_hours, calendar=calendar, excluded_projects=excluded_projects)
     return [
         f"{field}:{scored.get(field, '')}"
         for field in ("crunch", "crunch_display")
@@ -188,7 +193,25 @@ def load_flexible_sunday_hours(command: str, *, overrides=()) -> float:
     return 0.0
 
 
-def workload_summary(tasks, now, *, work_hours=None, calendar=None, flexible_sunday=0):
+def load_excluded_projects(command: str, *, overrides=()) -> tuple[str, ...]:
+    result = subprocess.run(
+        [command, *overrides, "rc.hooks=0", "rc.gc=off", "rc.context=", "rc.color=off",
+         "show", "crunch.exclude.projects"],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    for line in result.stdout.splitlines():
+        parts = line.split(None, 1)
+        if parts and parts[0] == "crunch.exclude.projects" and len(parts) == 2:
+            return tuple(project.strip() for project in parts[1].split(",") if project.strip())
+    return ()
+
+
+def project_excluded(task, excluded_projects):
+    project = task.get("project", "")
+    return any(project == parent or project.startswith(parent + ".") for parent in excluded_projects)
+
+
+def workload_summary(tasks, now, *, work_hours=None, calendar=None, flexible_sunday=0, excluded_projects=()):
     """Describe cumulative demand; spare aggregate hours do not prove feasibility."""
     calendar = calendar or {}
     hours = DEFAULT_WORK_HOURS if work_hours is None else work_hours
@@ -199,12 +222,15 @@ def workload_summary(tasks, now, *, work_hours=None, calendar=None, flexible_sun
     horizon = now + timedelta(days=14)
     estimates = []
     seen = set()
-    missing = undated = overdue_count = 0
+    missing = undated = overdue_count = excluded = 0
     overdue_hours = 0.0
     for task in tasks:
         if task.get("status") not in {"pending", "waiting"} or task["uuid"] in seen:
             continue
         seen.add(task["uuid"])
+        if project_excluded(task, excluded_projects):
+            excluded += 1
+            continue
         remaining = duration_hours(task.get("remaining"))
         due = parse_due(task.get("due"))
         if remaining is None:
@@ -244,6 +270,8 @@ def workload_summary(tasks, now, *, work_hours=None, calendar=None, flexible_sun
         selected.add(over[0][0])
         selected.add(max(over, key=lambda row: row[1] - row[2] - row[3])[0])
     lines = [f"Workload: next 14 days through {horizon.astimezone(zone):%Y-%m-%d %H:%M} (all pending + waiting; context ignored)"]
+    if excluded_projects:
+        lines.append(f"Excluded projects: {', '.join(excluded_projects)} (including subprojects); {excluded} tasks omitted.")
     lines.append(f"Overdue carried forward: {overdue_hours:g}h across {overdue_count} tasks.")
     for due, demand, fixed, flexible in rows:
         if due not in selected:

@@ -28,6 +28,8 @@ uda.crunch_display.label=Crunch
 # crunch.work.sun=off
 # Optional flexible Sunday hours, separate from fixed windows and individual scores.
 # crunch.flex.sun=2
+# Comma-separated projects omitted from Crunch scores and workload totals; includes descendants.
+# crunch.exclude.projects=oraysa.quiz.pre,personal
 
 uda.roll.type=uuid
 uda.roll.label=Roll

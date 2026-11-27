@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from roll_crunch import CRUNCH_DISPLAY, crunch_level, duration_hours, parse_due, update_task, load_crunch_work_hours
+from roll_crunch import CRUNCH_DISPLAY, crunch_level, duration_hours, parse_due, update_task, load_crunch_work_hours, load_excluded_projects
 from roll_calendar import load_calendar
 
 
@@ -33,6 +33,7 @@ def main() -> int:
         if duration_hours(task.get("remaining")) and parse_due(task.get("due")):
             command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")
             settings = {"work_hours": load_crunch_work_hours(command), "calendar": load_calendar(command)}
+            settings["excluded_projects"] = load_excluded_projects(command)
         print(json.dumps(update_task(task, **settings), ensure_ascii=False))
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(json.dumps(task, ensure_ascii=False))

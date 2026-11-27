@@ -20,7 +20,7 @@ from roll_calendar import (
     move_roll,
     work_duration,
 )
-from roll_crunch import crunch_enabled, crunch_modifications, load_crunch_work_hours
+from roll_crunch import crunch_enabled, crunch_modifications, load_crunch_work_hours, load_excluded_projects
 
 UTC = dt.timezone.utc
 ROLLABLE_STATUSES = {"pending", "waiting"}
@@ -427,6 +427,7 @@ def main() -> int:
             by_uuid[uuid]["roll_offset"] = offset
         score_enabled = None
         crunch_work_hours = None
+        crunch_excluded_projects = ()
         changed_due_dates = 0
         changed_slack_values = 0
         released_links = 0
@@ -540,8 +541,10 @@ def main() -> int:
                     if score_enabled:
                         if crunch_work_hours is None:
                             crunch_work_hours = load_crunch_work_hours(command)
+                            crunch_excluded_projects = load_excluded_projects(command)
                         modifications.extend(crunch_modifications(
-                            final_task, calendar=calendar, work_hours=crunch_work_hours))
+                            final_task, calendar=calendar, work_hours=crunch_work_hours,
+                            excluded_projects=crunch_excluded_projects))
                 apply_modifications(command, uuid, modifications)
                 changed_due_dates += int(due_changed)
                 changed_slack_values += int(slack_changed)

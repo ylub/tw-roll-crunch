@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from roll_crunch import crunch_enabled, crunch_modifications, working_hours, load_crunch_work_hours
-from roll_crunch import workload_summary, load_flexible_sunday_hours
+from roll_crunch import workload_summary, load_flexible_sunday_hours, load_excluded_projects, project_excluded
 
 from hooks import crunch
 
@@ -75,12 +75,30 @@ class CrunchTests(unittest.TestCase):
         with patch.dict(command["main"].__globals__,
                         load_crunch_work_hours=lambda _: None, load_calendar=lambda _: None,
                         load_flexible_sunday_hours=lambda _: 0,
+                        load_excluded_projects=lambda _: (),
                         crunch_enabled=lambda _: True, run=Mock(side_effect=replies)), \
              patch("sys.stdout", new_callable=io.StringIO), \
              patch("sys.stderr", new_callable=io.StringIO) as error:
             self.assertEqual(command["main"](["--apply"]), 1)
             self.assertIn("changed during refresh", error.getvalue())
             self.assertEqual(command["main"].__globals__["run"].call_count, 2)
+
+    def test_project_exclusions_match_hierarchy_and_clear_scores(self):
+        excluded = ("oraysa.quiz.pre",)
+        for project, expected in (("oraysa.quiz.pre", True), ("oraysa.quiz.pre.extra", True),
+                                  ("oraysa.quiz.prepare", False), ("oraysa.quiz", False), ("", False)):
+            task = {"uuid": "a", "status": "pending", "project": project, "remaining": "PT1H",
+                    "due": "20200101T000000Z", "crunch": "CRITICAL", "crunch_display": "CRITICAL"}
+            self.assertEqual(project_excluded(task, excluded), expected)
+            self.assertEqual(crunch.crunch_level(task, NOW, excluded_projects=excluded), None if expected else "CRITICAL")
+            if expected:
+                self.assertEqual(crunch_modifications(task, NOW, excluded_projects=excluded), ["crunch:", "crunch_display:"])
+                text = "\n".join(workload_summary([task], NOW, excluded_projects=excluded))
+                self.assertIn("1 tasks omitted", text)
+                self.assertIn("Overdue carried forward: 0h", text)
+                self.assertIn("0 tasks missing estimates; 0 undated tasks", text)
+        with patch("roll_crunch.subprocess.run", return_value=Mock(stdout="crunch.exclude.projects oraysa.quiz.pre, home,\n")):
+            self.assertEqual(load_excluded_projects("task"), ("oraysa.quiz.pre", "home"))
 
     def test_cumulative_overload_keeps_early_shortfall_and_counts_once(self):
         tasks = [{"uuid": str(n), "status": "pending", "remaining": "PT2H",

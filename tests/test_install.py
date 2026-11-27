@@ -434,6 +434,31 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(legacy.read_text(), "preserve legacy command")
         self.assertFalse((self.data / "hooks/on-exit-roll.py").exists())
 
+    def test_project_exclusions_survive_hooks_refresh_and_roll(self):
+        self.config += "\ncrunch.exclude.projects=oraysa.quiz.pre\n"
+        self.write_config()
+        self.install()
+        root = self.add("Root", "due:2099-01-01")
+        child = self.add("Excluded child", "project:oraysa.quiz.pre.child", "remaining:1h",
+                         f"roll:{root['uuid']}", "roll_offset:P1D")
+        self.assertNotIn("crunch", child)
+        sibling = self.add("Included sibling", "project:oraysa.quiz.prepare", "remaining:1h", "due:2020-01-01")
+        self.assertEqual(sibling["crunch"], "CRITICAL")
+        self.run_command(TASK, "rc.hooks=0", child["uuid"], "modify", "crunch:CRITICAL", "crunch_display:CRITICAL")
+        preview = self.run_command(str(self.bin / "task_crunch"))
+        self.assertIn("excluded project", preview.stdout)
+        self.assertIn("1 tasks omitted", preview.stdout)
+        self.run_command(str(self.bin / "task_crunch"), "--apply", "--quiet")
+        after = next(t for t in self.tasks() if t["uuid"] == child["uuid"])
+        self.assertNotIn("crunch", after)
+        self.assertNotIn("crunch_display", after)
+        self.run_command(TASK, root["uuid"], "modify", "due:2099-02-01")
+        after = next(t for t in self.tasks() if t["uuid"] == child["uuid"])
+        self.assertNotEqual(after["due"], child["due"])
+        self.assertNotIn("crunch", after)
+        self.run_command(TASK, child["uuid"], "modify", "roll:", "project:oraysa.quiz.prepare", "due:2020-01-01")
+        self.assertEqual(next(t for t in self.tasks() if t["uuid"] == child["uuid"])["crunch"], "CRITICAL")
+
     def test_workload_summary_includes_waiting_without_modifying_it(self):
         self.config += "\ncrunch.flex.sun=2\n"
         self.write_config()
