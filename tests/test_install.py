@@ -405,6 +405,34 @@ class InstalledTests(unittest.TestCase):
             self.assertEqual(before.get(field), after.get(field))
         result = self.run_command(str(self.bin / "task_crunch"), "--apply")
         self.assertIn("Refreshed 0 tasks", result.stdout)
+        quiet = self.run_command(str(self.bin / "task-crunch"), "--apply", "--quiet")
+        self.assertEqual(quiet.stdout, "")
+        self.assertEqual(quiet.stderr, "")
+        self.assertEqual(self.tasks(), [after])
+
+    def test_crunch_overrides_and_visible_remaining(self):
+        self.install()
+        task = self.add("Overdue estimate", "due:2020-01-01", "remaining:8h")
+        preview = self.run_command(str(self.bin / "task-crunch"))
+        self.assertIn("REMAINING", preview.stdout)
+        self.assertRegex(preview.stdout, r"8h\s+overdue")
+        self.assertIn("context ignored", preview.stdout)
+        # Override settings must reach the calculator, not just task exports.
+        overrides = ["--task-rc", "rc.crunch.work.mon=invalid"]
+        failed = self.run_command(str(self.bin / "task-crunch"), "--apply", "--quiet", *overrides, check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(failed.stdout, "")
+        self.assertIn("Invalid Crunch work setting", failed.stderr)
+        self.assertEqual(self.tasks(), [task])
+
+    def test_crunch_hyphen_collision_refuses_before_install(self):
+        self.bin.mkdir(parents=True)
+        legacy = self.bin / "task-crunch"
+        legacy.write_text("preserve legacy command")
+        result = self.run_command("sh", str(ROOT / "install.sh"), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(legacy.read_text(), "preserve legacy command")
+        self.assertFalse((self.data / "hooks/on-exit-roll.py").exists())
 
     def test_crunch_hook_and_refresh_use_work_configuration(self):
         self.config += "\n" + "\n".join(f"crunch.work.{day}=off" for day in

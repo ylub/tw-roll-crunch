@@ -13,11 +13,11 @@ WORKDAY = dt.timedelta(hours=8, minutes=15)
 KEY = re.compile(r"roll\.calendar\.(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?\s+(0|0\.5|1)\s*$")
 
 
-def load_calendar(command: str) -> dict[dt.date, float] | None:
+def load_calendar(command: str, *, overrides=()) -> dict[dt.date, float] | None:
     """Read optional Taskwarrior calendar settings; reject conflicting dates."""
     result = subprocess.run(
-        [command, "rc.hooks=0", "rc.context=", "rc.color=off", "show", "roll.calendar."],
-        check=True, capture_output=True, text=True,
+        [command, *overrides, "rc.hooks=0", "rc.gc=off", "rc.context=", "rc.color=off", "show", "roll.calendar."],
+        check=True, capture_output=True, text=True, timeout=30,
     )
     entries: dict[dt.date, float] = {}
     found = False

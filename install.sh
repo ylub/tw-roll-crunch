@@ -28,7 +28,7 @@ for target in roll_calendar.py roll_crunch.py; do
     }
 done
 
-for target in task_roll_help task_rock task_chain task_chains task_crunch roll_calendar.py roll_crunch.py roll_schedule.py; do
+for target in task_roll_help task_rock task_chain task_chains task_crunch task-crunch roll_calendar.py roll_crunch.py roll_schedule.py; do
     [ ! -e "$bin/$target" ] && [ ! -L "$bin/$target" ] || {
         echo "Refusing to replace existing command: $bin/$target" >&2
         exit 1
@@ -48,6 +48,7 @@ install -m 755 "$root/task_rock" "$bin/task_rock"
 install -m 755 "$root/task_chain" "$bin/task_chain"
 install -m 755 "$root/task_chains" "$bin/task_chains"
 install -m 755 "$root/task_crunch" "$bin/task_crunch"
+ln -s task_crunch "$bin/task-crunch"
 
 echo "Hooks installed in $hooks"
 echo "Roll help installed at $bin/task_roll_help"

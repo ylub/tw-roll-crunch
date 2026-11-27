@@ -66,6 +66,10 @@ Replace `TASK_ID`, `FINISH_ID`, and `NUMBER` with your task or chain number.
 Rock previews changes; add `--apply` only after checking the plan. Roll can
 move linked due dates when you change or complete a predecessor.
 
+The installed `task-crunch` command also previews fresh scores. With the updated
+`time` / `ttt` Taskwarrior wrapper, `task ready` refreshes saved Crunch scores
+automatically before displaying your report. See [Crunch scoring](docs/crunch.md).
+
 ## See it in action
 
 A **finish-line** holds the final deadline. A **checkpoint** holds a date in

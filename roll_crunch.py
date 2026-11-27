@@ -49,11 +49,11 @@ DEFAULT_WORK_HOURS = {
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
-def load_crunch_work_hours(command: str) -> dict[int, tuple[str, str]]:
+def load_crunch_work_hours(command: str, *, overrides=()) -> dict[int, tuple[str, str]]:
     """Load optional local work windows independently of Roll's schedule."""
     result = subprocess.run(
-        [command, "rc.hooks=0", "rc.context=", "rc.color=off", "show", "crunch.work."],
-        check=True, capture_output=True, text=True,
+        [command, *overrides, "rc.hooks=0", "rc.gc=off", "rc.context=", "rc.color=off", "show", "crunch.work."],
+        check=True, capture_output=True, text=True, timeout=30,
     )
     hours = dict(DEFAULT_WORK_HOURS)
     for line in result.stdout.splitlines():
@@ -158,11 +158,11 @@ def crunch_modifications(
     ]
 
 
-def crunch_enabled(command: str) -> bool:
+def crunch_enabled(command: str, *, overrides=()) -> bool:
     """Only write score attributes when both string UDAs are configured."""
     result = subprocess.run(
-        [command, "rc.hooks=0", "rc.context=", "rc.color=off", "show", "uda.crunch"],
-        check=True, capture_output=True, text=True,
+        [command, *overrides, "rc.hooks=0", "rc.gc=off", "rc.context=", "rc.color=off", "show", "uda.crunch"],
+        check=True, capture_output=True, text=True, timeout=30,
     )
     settings = dict(
         line.split(None, 1) for line in result.stdout.splitlines()

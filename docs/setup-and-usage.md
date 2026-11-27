@@ -102,6 +102,7 @@ For the preview/refresh command, also install the command and its helpers:
 ```sh
 mkdir -p "$HOME/.local/bin"
 install -m 0755 task_crunch "$HOME/.local/bin/task_crunch"
+ln -s task_crunch "$HOME/.local/bin/task-crunch"
 install -m 0644 roll_calendar.py "$HOME/.local/bin/roll_calendar.py"
 install -m 0644 roll_crunch.py "$HOME/.local/bin/roll_crunch.py"
 ```
@@ -150,6 +151,11 @@ Run `task TASK_ID info` and look for the `Crunch` field: `LOW`, `MED`, `HIGH`,
 or `CRITICAL`. A task needs both a positive `remaining` estimate and `due`
 to have a Crunch level. Run `task_crunch` for a fresh read-only preview;
 `task_crunch --apply` refreshes saved scores without running lifecycle hooks.
+`task-crunch` is an equivalent installed command. The updated `time` / `ttt`
+wrapper runs a quiet refresh automatically before `task ready`, then preserves
+the report's filters and context. Refresh failures stop the report.
+When upgrading from an older standalone `task-crunch`, back it up before
+creating the new link; the installer refuses to overwrite it.
 Use `min` for minute input, for example `remaining:30min`.
 
 Changing `remaining` does not move a standalone task's due date. In a Roll

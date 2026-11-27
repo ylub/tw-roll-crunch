@@ -13,27 +13,46 @@ from roll_crunch import (crunch_enabled, crunch_modifications, duration_hours,
                          load_crunch_work_hours, parse_due, update_task, working_hours)
 
 
-def run(command, *arguments):
+def run(command, *arguments, overrides=()):
     return subprocess.run(
-        [command, "rc.hooks=0", "rc.gc=off", "rc.context=", *arguments],
-        check=True, capture_output=True, text=True,
+        [command, *overrides, "rc.hooks=0", "rc.gc=off", "rc.context=",
+         "rc.recurrence.confirmation=no", *arguments],
+        check=True, capture_output=True, text=True, timeout=30,
     )
 
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="refresh saved Crunch fields on pending tasks")
+    parser.add_argument("--quiet", action="store_true", help="with --apply, show errors only")
+    parser.add_argument("--task-rc", action="append", default=[], help=argparse.SUPPRESS)
     args = parser.parse_args(arguments)
+    if args.quiet and not args.apply:
+        parser.error("--quiet requires --apply")
+    if any(not value.startswith(("rc.", "rc:")) for value in args.task_rc):
+        parser.error("--task-rc requires a Taskwarrior configuration override")
     command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")
     applied = 0
+    options = {"overrides": args.task_rc} if args.task_rc else {}
     try:
-        settings = {"work_hours": load_crunch_work_hours(command), "calendar": load_calendar(command)}
-        if args.apply and not crunch_enabled(command):
+        settings = {"work_hours": load_crunch_work_hours(command, **options), "calendar": load_calendar(command, **options)}
+        if args.apply and not crunch_enabled(command, **options):
             raise ValueError("Configure both crunch and crunch_display as string UDAs before refreshing.")
-        tasks = json.loads(run(command, "rc.json.array=on", "status:pending", "export").stdout)
+        tasks = json.loads(run(command, "rc.json.array=on", "status:pending", "export", **options).stdout)
         now = datetime.now(timezone.utc)
         rows = []
         for task in tasks:
+            if args.apply:
+                changes = crunch_modifications(task, now, **settings)
+                if changes:
+                    current = json.loads(run(command, "rc.json.array=on", task["uuid"], "export", **options).stdout)
+                    if len(current) != 1 or any(current[0].get(field) != task.get(field)
+                            for field in ("remaining", "due", "status", "modified", "crunch", "crunch_display")):
+                        raise ValueError(f"Task {task['uuid']} changed during refresh; rerun the preview.")
+                    run(command, "rc.confirmation=off", task["uuid"], "modify", *changes, **options)
+                    applied += 1
+            if args.quiet:
+                continue
             scored = update_task(dict(task), now, **settings)
             level = scored.get("crunch", "unscored")
             remaining = duration_hours(task.get("remaining"))
@@ -52,20 +71,14 @@ def main(arguments=None):
             else:
                 reason = f"{remaining:g}h / {available:.2f}h = {remaining / available:.1%}"
             deadline = due.astimezone().strftime("%Y-%m-%d %H:%M") if due else "—"
+            estimate = f"{remaining:g}h" if remaining is not None else "—"
             rows.append((level, task.get("due", ""), task.get("id", 0),
                          f"{task.get('id', '—'):>4}  {task.get('crunch', 'unset'):>8}  {level:>8}  "
-                         f"{deadline:<16}  {reason:<30}  {task.get('description', '')}"))
-            if args.apply:
-                changes = crunch_modifications(task, now, **settings)
-                if changes:
-                    current = json.loads(run(command, "rc.json.array=on", task["uuid"], "export").stdout)
-                    if len(current) != 1 or any(current[0].get(field) != task.get(field)
-                            for field in ("remaining", "due", "status", "modified", "crunch", "crunch_display")):
-                        raise ValueError(f"Task {task['uuid']} changed during refresh; rerun the preview.")
-                    run(command, "rc.confirmation=off", task["uuid"], "modify", *changes)
-                    applied += 1
-        print(f"Crunch calculated {now.astimezone().isoformat(timespec='seconds')}")
-        print("  ID     SAVED     FRESH  DUE (LOCAL)       PRESSURE                        TASK")
+                         f"{deadline:<16}  {estimate:>9}  {reason:<30}  {task.get('description', '')}"))
+        if args.quiet:
+            return 0
+        print(f"Crunch calculated {now.astimezone().isoformat(timespec='seconds')} — all pending tasks; context ignored")
+        print("  ID     SAVED     FRESH  DUE (LOCAL)       REMAINING  PRESSURE                        TASK")
         ranks = {"CRITICAL": 0, "HIGH": 1, "MED": 2, "LOW": 3, "unscored": 4}
         for row in sorted(rows, key=lambda row: (ranks[row[0]], row[1], row[2])):
             print(row[3])
@@ -73,6 +86,8 @@ def main(arguments=None):
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"Crunch failed: {exc}", file=sys.stderr)
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            print(exc.stderr.strip(), file=sys.stderr)
         if args.apply:
             print(f"{applied} tasks refreshed before failure; refresh may be partial.", file=sys.stderr)
         return 1

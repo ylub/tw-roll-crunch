@@ -69,6 +69,7 @@ by the calculator.
 ```sh
 task_crunch            # fresh scores; no task writes
 task_crunch --apply   # refresh saved Crunch fields on pending tasks
+task-crunch           # equivalent installed command
 ```
 
 Run the executable directly; wrapping it in a Taskwarrior `execute` alias can
@@ -90,3 +91,16 @@ Saved levels do not update just because time passes. Run `task_crunch` for a
 fresh view; use `--apply` to update the levels used by ordinary reports and
 urgency sorting. If your configuration assigns urgency weights to Crunch levels,
 those weights are unchanged by this calculation.
+
+The `time` / `ttt` Taskwarrior wrapper refreshes scores automatically before
+`task ready`, including filtered ready reports. It uses the same calculator
+through `task_crunch --apply --quiet`, then displays the ordinary ready report
+with your filters and context preserved. The refresh itself covers all pending
+tasks. Failure stops the report with an error; successful refreshes are silent.
+Other reports and abbreviated command names do not trigger a refresh.
+Each Taskwarrior subprocess has a 30-second timeout. A failure can leave a
+partial refresh; rerun after resolving the error.
+
+`task-crunch` and `task_crunch` now use the same installed executable. Older
+standalone `task-crunch` scripts used a different formula and ran hooks during
+updates. Back up that script before replacing it with the new command link.

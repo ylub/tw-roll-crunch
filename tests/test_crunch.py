@@ -80,6 +80,17 @@ class CrunchTests(unittest.TestCase):
             self.assertIn("changed during refresh", error.getvalue())
             self.assertEqual(command["main"].__globals__["run"].call_count, 2)
 
+    def test_refresh_timeout_is_visible_even_when_quiet(self):
+        command = runpy.run_path(str(Path(__file__).resolve().parent.parent / "task_crunch"))
+        with patch.dict(command["main"].__globals__,
+                        load_crunch_work_hours=Mock(side_effect=subprocess.TimeoutExpired("task show", 30))), \
+             patch("sys.stdout", new_callable=io.StringIO) as output, \
+             patch("sys.stderr", new_callable=io.StringIO) as error:
+            self.assertEqual(command["main"](["--apply", "--quiet"]), 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("timed out", error.getvalue())
+        self.assertIn("0 tasks refreshed", error.getvalue())
+
     def test_no_work_before_future_deadline_is_critical(self):
         self.assertEqual(crunch.crunch_level(
             {"remaining": "PT10M", "due": "20261026T130000Z"},
