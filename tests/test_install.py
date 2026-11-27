@@ -11,8 +11,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from hooks import roll
 from roll_calendar import local_zone
 
 
@@ -145,6 +147,21 @@ class InstalledTests(unittest.TestCase):
             self.assertEqual(task["phoenix_count"], 2)
         rejected = self.run_command(TASK, "chain", "1", "modify", "--apply", check=False)
         self.assertIn("Unsupported or duplicate modification: --apply", rejected.stderr)
+
+    def test_phoenix_tags_follow_settings_and_stop_on_final_copy(self):
+        self.install()
+        task = self.add("Laundry", "phoenix:PT90M", "phoenix_count:2", "+home")
+        self.assertEqual(set(task["tags"]), {"home", ""})
+        self.run_command(TASK, task["uuid"], "modify", "phoenix:")
+        self.assertEqual(self.tasks()[0]["tags"], ["home"])
+        self.run_command(TASK, task["uuid"], "modify", "phoenix:PT90M")
+        task = self.tasks()[0]
+        for count, expected_tags in ((2, {"home", ""}), (1, {"home"})):
+            existing = {item["uuid"] for item in self.tasks()}
+            with patch.dict(os.environ, self.env):
+                roll.create_phoenix_task(TASK, task, dt.datetime(2099, 1, 1, tzinfo=dt.timezone.utc), count)
+            task = next(item for item in self.tasks() if item["uuid"] not in existing)
+            self.assertEqual(set(task["tags"]), expected_tags)
 
     def test_installed_chain_wait_and_scheduled(self):
         self.install()

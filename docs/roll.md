@@ -84,6 +84,11 @@ Set a positive duration to create a new task with the same description when
 this task completes. The new task is due after the completion time. It keeps
 the project and tags, but not Roll fields or tracking session data.
 
+The add/modify hook adds the `` tag while `phoenix` is set and removes it
+when that field is cleared. Follow-up copies keep the tag only while they
+have their own `phoenix` setting; the final copy loses it. Existing tasks
+receive the tag when next modified.
+
 ```sh
 task TASK_ID modify phoenix:PT90M phoenix_wait:yes phoenix_count:2
 ```

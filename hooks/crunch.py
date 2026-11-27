@@ -24,6 +24,11 @@ def main() -> int:
         print(f"Crunch error: {exc}", file=sys.stderr)
         return 1
     try:
+        tags = task.get("tags", [])
+        if task.get("phoenix") and "" not in tags:
+            task["tags"] = [*tags, ""]
+        elif not task.get("phoenix") and "" in tags:
+            task["tags"] = [tag for tag in tags if tag != ""]
         settings = {}
         if duration_hours(task.get("remaining")) and parse_due(task.get("due")):
             command = os.environ.get("TASKWARRIOR_ROLL_TASK", "task")

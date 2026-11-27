@@ -140,6 +140,24 @@ class CrunchTests(unittest.TestCase):
                 if expected:
                     self.assertEqual(result[1], "Roll reminder: check whether following tasks need their roll: links updated.")
 
+    def test_phoenix_tag_follows_duration(self):
+        for fields, expected in (
+            ({"phoenix": "PT90M"}, [""]),
+            ({"phoenix": "PT90M", "tags": ["home", ""]}, ["home", ""]),
+            ({"phoenix": "PT90M", "phoenix_count": 0}, [""]),
+            ({"phoenix": "", "tags": ["home", ""]}, ["home"]),
+            ({"tags": [""]}, []),
+            ({"tags": ["home"]}, ["home"]),
+            ({}, []),
+        ):
+            with self.subTest(fields=fields), patch("sys.stdin", io.StringIO(json.dumps(fields))), patch(
+                "sys.stdout", new_callable=io.StringIO
+            ) as output:
+                self.assertEqual(crunch.main(), 0)
+                task = json.loads(output.getvalue())
+                self.assertEqual(task.get("tags", []), expected)
+                self.assertEqual(task.get("phoenix"), fields.get("phoenix"))
+
     def test_levels(self):
         cases = (
             ({"remaining": "PT4H", "progress": 10, "due": "20261126T170000Z"}, "LOW"),

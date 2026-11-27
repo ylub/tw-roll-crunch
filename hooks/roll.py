@@ -365,7 +365,9 @@ def create_phoenix_task(command: str, task: dict[str, Any], due: dt.datetime, co
             arguments.append("phoenix_wait:yes")
     if task.get("project"):
         arguments.append(f"project:{task['project']}")
-    arguments.extend(f"+{tag}" for tag in task.get("tags", []) if isinstance(tag, str))
+    arguments.extend(f"+{tag}" for tag in task.get("tags", []) if isinstance(tag, str) and tag != "")
+    if count is not None and count > 1:
+        arguments.append("+")
     # `--` keeps a description such as "Call +Rivky" literal.
     arguments.extend(("--", str(task["description"])))
     task_run(command, *arguments)

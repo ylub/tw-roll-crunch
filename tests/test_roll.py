@@ -334,7 +334,7 @@ class RollTests(unittest.TestCase):
         tasks = [{
             "uuid": "A", "status": "completed", "end": "20260102T120000Z",
             "modified": "20260102T120000Z", "description": "Laundry",
-            "project": "home", "tags": ["errands", "home"], "phoenix": "PT90M",
+            "project": "home", "tags": ["errands", "home", ""], "phoenix": "PT90M",
             "phoenix_wait": "yes",
             "track_session": "must-not-copy",
         }]
@@ -357,8 +357,8 @@ class RollTests(unittest.TestCase):
 
     def test_phoenix_count_repeats_then_stops(self):
         for count, expected in (
-            (2, ("due:20260102T133000Z", "wait:20260102T133000Z", "phoenix:PT90M", "phoenix_count:1", "phoenix_wait:yes", "--", "Laundry")),
-            (3.0, ("due:20260102T133000Z", "wait:20260102T133000Z", "phoenix:PT90M", "phoenix_count:2", "phoenix_wait:yes", "--", "Laundry")),
+            (2, ("due:20260102T133000Z", "wait:20260102T133000Z", "phoenix:PT90M", "phoenix_count:1", "phoenix_wait:yes", "+", "--", "Laundry")),
+            (3.0, ("due:20260102T133000Z", "wait:20260102T133000Z", "phoenix:PT90M", "phoenix_count:2", "phoenix_wait:yes", "+", "--", "Laundry")),
             (1, ("due:20260102T133000Z", "wait:20260102T133000Z", "--", "Laundry")),
             (0, None),
             (1.5, None),
